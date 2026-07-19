@@ -1,0 +1,658 @@
+﻿.dash24-page {
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.dash24-hero {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(34, 211, 238, 0.18), transparent 34%),
+    radial-gradient(circle at bottom right, rgba(167, 139, 250, 0.16), transparent 36%),
+    linear-gradient(135deg, rgba(15, 23, 42, 0.98), rgba(30, 41, 59, 0.94));
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 24px;
+  padding: 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  align-items: center;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
+  margin-bottom: 1rem;
+}
+
+.dash24-eyebrow,
+.dash24-section-header span {
+  color: #22d3ee;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.72rem;
+  font-weight: 900;
+}
+
+.dash24-hero h2 {
+  margin: 0.35rem 0 0.5rem;
+  color: #f8fafc;
+  font-size: clamp(1.7rem, 3vw, 2.8rem);
+  letter-spacing: -0.04em;
+}
+
+.dash24-hero p {
+  margin: 0;
+  max-width: 880px;
+  color: #94a3b8;
+  line-height: 1.6;
+}
+
+.dash24-hero p strong {
+  color: #e0f2fe;
+}
+
+.dash24-hero-actions {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.dash24-hero-actions button {
+  cursor: pointer;
+  border-radius: 12px;
+  padding: 0.72rem 1rem;
+  font-weight: 900;
+  color: #e2e8f0;
+  border: 1px solid rgba(34, 211, 238, 0.48);
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.3), rgba(16, 185, 129, 0.22));
+  transition: transform 0.18s ease, border-color 0.18s ease, opacity 0.18s ease;
+}
+
+.dash24-hero-actions button:hover {
+  transform: translateY(-1px);
+  border-color: rgba(34, 211, 238, 0.75);
+}
+
+.dash24-hero-actions small {
+  color: #94a3b8;
+  width: 100%;
+  text-align: right;
+}
+
+.dash24-error {
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(127, 29, 29, 0.28);
+  color: #fecaca;
+  border-radius: 16px;
+  padding: 0.9rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.dash24-command-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.dash24-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.dash24-status-card,
+.dash24-mini-stat,
+.dash24-panel,
+.dash24-loading {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.96));
+  border-radius: 20px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28);
+}
+
+.dash24-status-card {
+  padding: 1rem;
+  display: flex;
+  gap: 0.85rem;
+  align-items: flex-start;
+}
+
+.dash24-status-icon {
+  width: 2.7rem;
+  height: 2.7rem;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 1.35rem;
+  flex: 0 0 auto;
+}
+
+.dash24-status-card span,
+.dash24-mini-stat span {
+  display: block;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.dash24-status-card strong,
+.dash24-mini-stat strong {
+  display: block;
+  margin-top: 0.2rem;
+  color: #f8fafc;
+  font-size: 1.28rem;
+  word-break: break-word;
+}
+
+.dash24-status-card p,
+.dash24-mini-stat p {
+  margin: 0.3rem 0 0;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.dash24-mini-stat {
+  padding: 0.95rem;
+}
+
+.dash24-status-card.tone-cyan,
+.dash24-mini-stat.tone-cyan {
+  border-color: rgba(34, 211, 238, 0.32);
+}
+
+.dash24-status-card.tone-green,
+.dash24-mini-stat.tone-green {
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+.dash24-status-card.tone-orange,
+.dash24-mini-stat.tone-orange {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.dash24-status-card.tone-red,
+.dash24-mini-stat.tone-red {
+  border-color: rgba(239, 68, 68, 0.32);
+}
+
+.dash24-status-card.tone-purple,
+.dash24-mini-stat.tone-purple {
+  border-color: rgba(167, 139, 250, 0.32);
+}
+
+.dash24-main-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(360px, 0.75fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.dash24-left-column,
+.dash24-right-column {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.dash24-right-column {
+  position: sticky;
+  top: 144px;
+  max-height: calc(100vh - 164px);
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.dash24-panel {
+  padding: 1rem;
+  min-width: 0;
+}
+
+.dash24-section-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+}
+
+.dash24-section-header h3 {
+  margin: 0.25rem 0 0.25rem;
+  color: #f8fafc;
+  font-size: 1.12rem;
+}
+
+.dash24-section-header p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.dash24-workload-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.dash24-workload-card {
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  background: rgba(15, 23, 42, 0.52);
+  border-radius: 18px;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.8rem;
+}
+
+.dash24-workload-card > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: baseline;
+}
+
+.dash24-workload-card > div:first-child span {
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.dash24-workload-card > div:first-child strong {
+  color: #f8fafc;
+  font-size: 1.45rem;
+}
+
+.dash24-progress-row {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.dash24-progress-row > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+}
+
+.dash24-progress-row span {
+  color: #cbd5e1;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.dash24-progress-row strong {
+  color: #f8fafc;
+  font-size: 0.84rem;
+}
+
+.dash24-progress-track {
+  height: 0.52rem;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+  overflow: hidden;
+}
+
+.dash24-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  transition: width 0.35s ease;
+}
+
+.dash24-progress-fill.tone-cyan {
+  background: linear-gradient(90deg, #0891b2, #22d3ee);
+}
+
+.dash24-progress-fill.tone-orange {
+  background: linear-gradient(90deg, #c2410c, #f59e0b);
+}
+
+.dash24-progress-fill.tone-purple {
+  background: linear-gradient(90deg, #6d28d9, #a78bfa);
+}
+
+.dash24-progress-fill.tone-green {
+  background: linear-gradient(90deg, #047857, #10b981);
+}
+
+.dash24-progress-fill.tone-blue {
+  background: linear-gradient(90deg, #1d4ed8, #60a5fa);
+}
+
+.dash24-progress-fill.tone-gray {
+  background: linear-gradient(90deg, #475569, #94a3b8);
+}
+
+.dash24-distribution-list,
+.dash24-event-list,
+.dash24-audit-list,
+.dash24-user-list,
+.dash24-module-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.dash24-event-row,
+.dash24-audit-row,
+.dash24-user-row,
+.dash24-module-row {
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  background: rgba(15, 23, 42, 0.52);
+  border-radius: 14px;
+  padding: 0.75rem;
+}
+
+.dash24-event-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.dash24-event-row strong,
+.dash24-audit-row strong,
+.dash24-user-row strong {
+  display: block;
+  color: #f8fafc;
+  font-size: 0.88rem;
+}
+
+.dash24-event-row p,
+.dash24-audit-row p,
+.dash24-user-row p {
+  margin: 0.18rem 0 0;
+  color: #94a3b8;
+  font-size: 0.78rem;
+  word-break: break-word;
+}
+
+.dash24-event-row > span {
+  color: #94a3b8;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.dash24-severity-dot {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 999px;
+  background: #22d3ee;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.45);
+}
+
+.dash24-severity-dot.severity-critical {
+  background: #ef4444;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
+}
+
+.dash24-severity-dot.severity-high {
+  background: #f97316;
+  box-shadow: 0 0 18px rgba(249, 115, 22, 0.45);
+}
+
+.dash24-severity-dot.severity-medium {
+  background: #f59e0b;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
+}
+
+.dash24-severity-dot.severity-low {
+  background: #60a5fa;
+  box-shadow: 0 0 18px rgba(96, 165, 250, 0.45);
+}
+
+.dash24-policy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+}
+
+.dash24-policy-grid div {
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  background: rgba(15, 23, 42, 0.52);
+  border-radius: 14px;
+  padding: 0.75rem;
+  min-width: 0;
+}
+
+.dash24-policy-grid span {
+  display: block;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.65rem;
+  font-weight: 900;
+  margin-bottom: 0.25rem;
+}
+
+.dash24-policy-grid strong {
+  display: block;
+  color: #f8fafc;
+  font-size: 0.9rem;
+  word-break: break-word;
+}
+
+.dash24-module-row,
+.dash24-user-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+}
+
+.dash24-module-row span {
+  color: #cbd5e1;
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.dash24-module-row strong,
+.dash24-user-row span {
+  border-radius: 999px;
+  padding: 0.32rem 0.55rem;
+  font-size: 0.7rem;
+  font-weight: 950;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.dash24-module-row strong.enabled,
+.dash24-user-row span.active {
+  color: #bbf7d0;
+  background: rgba(22, 101, 52, 0.3);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.dash24-module-row strong.disabled,
+.dash24-user-row span.disabled {
+  color: #cbd5e1;
+  background: rgba(71, 85, 105, 0.34);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.dash24-audit-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.65rem;
+  align-items: flex-start;
+}
+
+.dash24-audit-badge {
+  border-radius: 999px;
+  padding: 0.32rem 0.52rem;
+  font-size: 0.68rem;
+  font-weight: 950;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.dash24-audit-badge.severity-info {
+  color: #bfdbfe;
+  background: rgba(30, 64, 175, 0.3);
+  border: 1px solid rgba(59, 130, 246, 0.28);
+}
+
+.dash24-audit-badge.severity-success {
+  color: #bbf7d0;
+  background: rgba(22, 101, 52, 0.3);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.dash24-audit-badge.severity-warning {
+  color: #fed7aa;
+  background: rgba(154, 52, 18, 0.3);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.dash24-audit-badge.severity-critical {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.38);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.dash24-empty,
+.dash24-restricted {
+  color: #94a3b8;
+  border: 1px dashed rgba(148, 163, 184, 0.2);
+  border-radius: 16px;
+  padding: 1rem;
+  text-align: center;
+  background: rgba(15, 23, 42, 0.35);
+}
+
+.dash24-restricted strong {
+  display: block;
+  color: #f8fafc;
+  margin-bottom: 0.35rem;
+}
+
+.dash24-restricted p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.dash24-loading {
+  min-height: 420px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 2rem;
+}
+
+.dash24-loading h2 {
+  margin: 1rem 0 0.4rem;
+  color: #f8fafc;
+}
+
+.dash24-loading p {
+  color: #94a3b8;
+}
+
+.dash24-spinner {
+  width: 3rem;
+  height: 3rem;
+  border: 4px solid rgba(148, 163, 184, 0.18);
+  border-top-color: #22d3ee;
+  border-radius: 50%;
+  animation: dash24-spin 1s linear infinite;
+}
+
+@keyframes dash24-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 1320px) {
+  .dash24-command-grid,
+  .dash24-mini-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash24-main-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .dash24-right-column {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+@media (max-width: 900px) {
+  .dash24-workload-grid,
+  .dash24-policy-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .dash24-page {
+    padding: 1rem;
+  }
+
+  .dash24-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dash24-hero-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .dash24-hero-actions small {
+    text-align: left;
+  }
+
+  .dash24-command-grid,
+  .dash24-mini-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dash24-event-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .dash24-event-row > span {
+    grid-column: 2;
+  }
+
+  .dash24-module-row,
+  .dash24-user-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+/* Dashboard side-column containment.
+   The page scrolls as one full document instead of nesting scrollbars. */
+.dash24-right-column {
+  position: static !important;
+  top: auto !important;
+  max-height: none !important;
+  height: auto !important;
+  overflow: visible !important;
+  overflow-y: visible !important;
+  scrollbar-width: none !important;
+}
+
+.dash24-right-column::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
+
+.dash24-layout {
+  align-items: flex-start !important;
+}

@@ -1,0 +1,44 @@
+﻿# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.production.example
+
+# Runtime application data
+backend/securewatch-data.json
+backend/audit-log.json
+backend/alert-workflow.json
+backend/incident-workflow.json
+backend/securewatch-integrations.json
+backend/data/securewatch-users.json
+
+# Logs and generated reports
+*.log
+*-report.txt
+*-error-output.txt
+logs/
+
+# Generated review and handoff files
+handoff-*/
+code-review-*/
+*.zip
+
+# Builds and test coverage
+build/
+dist/
+coverage/
+
+# Editors
+.vscode/
+.idea/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.temp
