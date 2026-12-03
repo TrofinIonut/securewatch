@@ -9,7 +9,9 @@ const { scanRequest, summarizeDetections } = require('../security/ruleEngine');
 const { analyzeRequest } = require('../security/behaviorAnalyzer');
 const { scoreRequest } = require('../security/riskScorer');
 const { decideResponse } = require('../security/responsePolicy');
-const { isWhitelisted } = require('../middleware/ipBlocker');
+const { isWhitelisted, normalizeIP } = require('../middleware/ipBlocker');
+const { getInspectionFailureMode } = require('../config/securityConfig');
+const { logSafeError } = require('../security/safeError');
 
 const ML_ONLY_THRESHOLD = 0.95;
 
@@ -30,14 +32,12 @@ function getHeader(headers, field) {
 }
 
 function getClientIpFromSnapshot(snapshot = {}) {
-  return String(
-    snapshot.ip ||
-    snapshot.clientIp ||
-    snapshot.sourceIp ||
-    snapshot.headers?.['x-forwarded-for'] ||
-    snapshot.headers?.['x-real-ip'] ||
-    'external-unknown'
-  ).split(',')[0].trim();
+  // The trusted integration middleware supplies req.ip, already interpreted by
+  // the source application's proxy configuration. Do not fall back to raw
+  // X-Forwarded-For/X-Real-IP headers, which are client-controlled.
+  const candidate = snapshot.ip || snapshot.clientIp || snapshot.sourceIp || '';
+  const normalized = normalizeIP(candidate);
+  return normalized === 'unknown' ? 'external-unknown' : normalized;
 }
 
 function createPseudoRequest(snapshot = {}, integration = {}) {
@@ -142,7 +142,10 @@ async function safeScoreWithLearningModel({
       behaviorData
     );
   } catch (error) {
-    console.error('External learning model scoring failed:', error.message);
+    logSafeError('External learning model scoring failed', error, req?.id);
+    if (getInspectionFailureMode(process.env) === 'closed') {
+      throw error;
+    }
 
     return {
       probability: 0,
@@ -151,7 +154,6 @@ async function safeScoreWithLearningModel({
       isSuspicious: false,
       features: {},
       featureContributions: [],
-      error: error.message
     };
   }
 }
@@ -174,7 +176,7 @@ async function countRecentIpIncidents(ip) {
       return timestamp >= cutoff;
     }).length;
   } catch (error) {
-    console.error('Could not count recent external IP incidents:', error.message);
+    logSafeError('Could not count recent external IP incidents', error);
     return 0;
   }
 }

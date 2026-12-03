@@ -1,0 +1,57 @@
+name: SecureWatch release validation
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-validation:
+    name: Node.js ${{ matrix.node-version }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22.x', '24.x']
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Run backend security regression tests
+        run: npm test
+
+      - name: Run frontend tests
+        run: npm run test:frontend
+
+      - name: Check JavaScript syntax
+        run: npm run check:syntax
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Audit backend production dependencies
+        run: npm audit --prefix backend --omit=dev
+
+      - name: Audit frontend production dependencies
+        run: npm audit --prefix frontend --omit=dev

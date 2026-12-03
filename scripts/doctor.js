@@ -1,4 +1,4 @@
-﻿const fs = require('fs');
+const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -129,8 +129,8 @@ function checkNode() {
 
   addCheck(
     'Node.js version',
-    major >= 18,
-    `Detected ${process.version}. Recommended Node 18 or newer.`
+    major >= 22,
+    `Detected ${process.version}. Node.js 22 or newer is required.`
   );
 }
 
@@ -140,9 +140,9 @@ function checkNpm() {
 
   addCheck(
     'npm available',
-    Boolean(version) && major >= 9,
+    Boolean(version) && major >= 10,
     version
-      ? `Detected npm ${version}. Recommended npm 9 or newer.`
+      ? `Detected npm ${version}. npm 10 or newer is required.`
       : 'npm could not be detected.'
   );
 }

@@ -95,6 +95,12 @@ export function isViewer(userOrRole) {
   return hasRole(userOrRole, ROLES.VIEWER);
 }
 
+// Real-time incident broadcasts contain sensitive evidence and are restricted
+// to the same analyst/admin roles enforced by the backend Socket.IO guard.
+export function canAccessRealtimeEvents(userOrRole) {
+  return hasRole(userOrRole, ROLES.ANALYST);
+}
+
 export function canAccessPage(userOrRole, pageKey) {
   const requiredRole = PAGE_PERMISSIONS[pageKey] || ROLES.VIEWER;
 
@@ -122,6 +128,7 @@ const permissions = {
   isAdmin,
   isAnalyst,
   isViewer,
+  canAccessRealtimeEvents,
   canAccessPage,
   canPerformAction,
   getDeniedMessage

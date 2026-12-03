@@ -1,6 +1,57 @@
 ﻿$ErrorActionPreference = "Stop"
 
-$BaseUrl = "http://localhost:5000"
+# The frontend and backend run as separate development servers.
+# Override these values with environment variables when using non-default ports.
+# Only loopback URLs are accepted; this script must not target a remote or production service.
+$BackendBaseUrl = if ([string]::IsNullOrWhiteSpace($env:SECUREWATCH_BACKEND_URL)) {
+    "http://localhost:5000"
+} else {
+    ($env:SECUREWATCH_BACKEND_URL).TrimEnd([char]'/')
+}
+$FrontendBaseUrl = if ([string]::IsNullOrWhiteSpace($env:SECUREWATCH_FRONTEND_URL)) {
+    "http://localhost:3000"
+} else {
+    ($env:SECUREWATCH_FRONTEND_URL).TrimEnd([char]'/')
+}
+
+. (Join-Path $PSScriptRoot "scripts/TestEnvironment.ps1")
+
+function Assert-LocalServiceUrl {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [string]$Url
+    )
+
+    try {
+        $parsedUrl = [System.Uri]$Url
+    } catch {
+        throw "$Name must be a valid absolute URL on localhost."
+    }
+
+    $allowedHosts = @("localhost", "127.0.0.1", "::1")
+    if (($parsedUrl.Scheme -ne "http" -and $parsedUrl.Scheme -ne "https") -or
+        $allowedHosts -notcontains $parsedUrl.Host -or
+        -not [string]::IsNullOrEmpty($parsedUrl.UserInfo) -or
+        -not [string]::IsNullOrEmpty($parsedUrl.Query) -or
+        -not [string]::IsNullOrEmpty($parsedUrl.Fragment) -or
+        ($parsedUrl.AbsolutePath -ne "/")) {
+        throw "$Name must use http(s)://localhost, 127.0.0.1, or [::1], with no credentials or extra URL path. Remote targets are blocked because this script performs security tests and may create or modify test data."
+    }
+}
+
+Assert-LocalServiceUrl -Name "Backend URL" -Url $BackendBaseUrl
+Assert-LocalServiceUrl -Name "Frontend URL" -Url $FrontendBaseUrl
+$AdminUsername = Get-SecureWatchConfigValue -Name "SECUREWATCH_ADMIN_USERNAME" -DefaultValue ""
+$AdminPassword = Get-SecureWatchConfigValue -Name "SECUREWATCH_ADMIN_PASSWORD" -DefaultValue ""
+$NodeEnvironment = Get-SecureWatchConfigValue -Name "NODE_ENV" -DefaultValue "development"
+if ($NodeEnvironment -ieq "production") {
+    throw "Manual integration tests are disabled when NODE_ENV=production. Use a dedicated local development environment."
+}
+if ([string]::IsNullOrWhiteSpace($AdminUsername) -or [string]::IsNullOrWhiteSpace($AdminPassword)) {
+    throw "Set SECUREWATCH_ADMIN_USERNAME and SECUREWATCH_ADMIN_PASSWORD in backend/.env or the process environment before running this test."
+}
 $Results = @()
 
 function Add-Result {
@@ -140,11 +191,13 @@ function Get-HeaderValue {
 Write-Host ""
 Write-Host "============================================================"
 Write-Host "SecureWatch deep API/security test"
+Write-Host "Backend:  $BackendBaseUrl"
+Write-Host "Frontend: $FrontendBaseUrl"
 Write-Host "============================================================"
 Write-Host ""
 
 try {
-    $health = Expect-Status "Backend health works" "GET" "$BaseUrl/health" @(200)
+    $health = Expect-Status "Backend health works" "GET" "$BackendBaseUrl/health" @(200)
     $healthJson = Get-Json $health.Content
     Add-Result "Health status is OK" ($healthJson.status -eq "OK") "status=$($healthJson.status)"
 
@@ -165,18 +218,26 @@ try {
         "/attack-simulator"
     )
 
-    foreach ($route in $frontendRoutes) {
-        Expect-Status "Frontend route $route" "GET" "$BaseUrl$route" @(200) | Out-Null
+    # Check the frontend once before testing its client-side routes. If it is
+    # not running, report one useful failure instead of 14 misleading 404s.
+    $frontendRoot = Expect-Status "Frontend root page loads" "GET" "$FrontendBaseUrl/" @(200)
+
+    if ($frontendRoot.StatusCode -eq 200) {
+        foreach ($route in ($frontendRoutes | Where-Object { $_ -ne "/" })) {
+            Expect-Status "Frontend route $route" "GET" "$FrontendBaseUrl$route" @(200) | Out-Null
+        }
+    } else {
+        Add-Result "Frontend deep-link route checks" $false "Skipped because the frontend server did not return HTTP 200. Start it with npm run dev:frontend."
     }
 
-    Expect-Status "Bad login is rejected" "POST" "$BaseUrl/api/auth/login" @(401) -Body @{
-        username = "admin"
-        password = "wrong-password"
+    Expect-Status "Bad login is rejected" "POST" "$BackendBaseUrl/api/auth/login" @(401) -Body @{
+        username = $AdminUsername
+        password = "definitely-not-the-configured-password"
     } | Out-Null
 
-    $login = Expect-Status "Admin login works" "POST" "$BaseUrl/api/auth/login" @(200) -Body @{
-        username = "admin"
-        password = "admin123"
+    $login = Expect-Status "Admin login works" "POST" "$BackendBaseUrl/api/auth/login" @(200) -Body @{
+        username = $AdminUsername
+        password = $AdminPassword
     }
 
     $loginJson = Get-Json $login.Content
@@ -192,8 +253,8 @@ try {
         Authorization = "Bearer $token"
     }
 
-    Expect-Status "Auth me works" "GET" "$BaseUrl/api/auth/me" @(200) -Headers $authHeaders | Out-Null
-    Expect-Status "Users route blocks no token" "GET" "$BaseUrl/api/users" @(401) | Out-Null
+    Expect-Status "Auth me works" "GET" "$BackendBaseUrl/api/auth/me" @(200) -Headers $authHeaders | Out-Null
+    Expect-Status "Users route blocks no token" "GET" "$BackendBaseUrl/api/users" @(401) | Out-Null
 
     $adminApiChecks = @(
         "/api/users",
@@ -232,70 +293,70 @@ try {
     )
 
     foreach ($path in $adminApiChecks) {
-        Expect-Status "API $path" "GET" "$BaseUrl$path" @(200) -Headers $authHeaders | Out-Null
+        Expect-Status "API $path" "GET" "$BackendBaseUrl$path" @(200) -Headers $authHeaders | Out-Null
     }
 
     $attackTests = @(
         @{
             Name = "SQL injection detection"
             Method = "GET"
-            Url = "$BaseUrl/api/test/sql?id=1%20OR%201=1"
+            Url = "$BackendBaseUrl/api/test/sql?id=1%20OR%201=1"
             Body = $null
             ContentType = "application/json"
         },
         @{
             Name = "XSS detection"
             Method = "POST"
-            Url = "$BaseUrl/api/test/comment"
+            Url = "$BackendBaseUrl/api/test/comment"
             Body = @{ comment = "<script>alert('xss')</script>" }
             ContentType = "application/json"
         },
         @{
             Name = "Path traversal detection"
             Method = "GET"
-            Url = "$BaseUrl/api/test/file?file=..%2F..%2F..%2Fetc%2Fpasswd"
+            Url = "$BackendBaseUrl/api/test/file?file=..%2F..%2F..%2Fetc%2Fpasswd"
             Body = $null
             ContentType = "application/json"
         },
         @{
             Name = "Command injection detection"
             Method = "POST"
-            Url = "$BaseUrl/api/test/execute"
+            Url = "$BackendBaseUrl/api/test/execute"
             Body = @{ command = "127.0.0.1; cat /etc/passwd" }
             ContentType = "application/json"
         },
         @{
             Name = "XXE detection"
             Method = "POST"
-            Url = "$BaseUrl/api/test/xml"
+            Url = "$BackendBaseUrl/api/test/xml"
             Body = '<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]><foo>&xxe;</foo>'
             ContentType = "application/xml"
         },
         @{
             Name = "LDAP injection detection"
             Method = "GET"
-            Url = "$BaseUrl/api/test/ldap?username=*)(uid=*))(|(uid=*"
+            Url = "$BackendBaseUrl/api/test/ldap?username=*)(uid=*))(|(uid=*"
             Body = $null
             ContentType = "application/json"
         },
         @{
             Name = "NoSQL injection detection"
             Method = "POST"
-            Url = "$BaseUrl/api/test/nosql"
+            Url = "$BackendBaseUrl/api/test/nosql"
             Body = @{ query = '{ "$ne": null }' }
             ContentType = "application/json"
         },
         @{
             Name = "SSTI detection"
             Method = "POST"
-            Url = "$BaseUrl/api/test/template"
+            Url = "$BackendBaseUrl/api/test/template"
             Body = @{ template = "{{7*7}}" }
             ContentType = "application/json"
         },
         @{
             Name = "Honeypot detection"
             Method = "GET"
-            Url = "$BaseUrl/.git/config"
+            Url = "$BackendBaseUrl/.git/config"
             Body = $null
             ContentType = "application/json"
         }
@@ -330,7 +391,7 @@ try {
         Add-Result $attack.Name $detected "status=$($response.StatusCode), X-SecureWatch-Detected=$detectedHeader"
     }
 
-    $simulator = Expect-Status "Simulator run-all works" "POST" "$BaseUrl/api/simulator/run-all" @(200) -Headers $authHeaders -Body @{
+    $simulator = Expect-Status "Simulator run-all works" "POST" "$BackendBaseUrl/api/simulator/run-all" @(200) -Headers $authHeaders -Body @{
         scenarioIds = @("sql-injection", "xss", "path-traversal", "command-injection")
         payloadLimit = 1
         includeDetails = $false
@@ -350,7 +411,7 @@ Write-Host "============================================================"
 
 $Results | Format-Table -AutoSize
 
-$reportPath = "C:\Users\Ionut\Desktop\securewatch\securewatch-deep-test-report.txt"
+$reportPath = Join-Path $PSScriptRoot "securewatch-deep-test-report.txt"
 $Results | Format-Table -AutoSize | Out-String | Set-Content -Path $reportPath -Encoding UTF8
 
 Write-Host ""
@@ -367,4 +428,3 @@ if ($failed.Count -gt 0) {
 Write-Host ""
 Write-Host "All deep tests passed." -ForegroundColor Green
 exit 0
-

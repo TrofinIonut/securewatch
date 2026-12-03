@@ -1,5 +1,7 @@
 const nodemailer = require('nodemailer');
 const Alert = require('../models/Alert');
+const { logSafeError } = require('../security/safeError');
+const { sanitizeAlertData } = require('../security/alertSanitizer');
 
 const emailConfigured = Boolean(
   process.env.ALERT_EMAIL_HOST &&
@@ -21,14 +23,11 @@ if (emailConfigured) {
   });
 }
 
-const sendAlert = async ({ type, ip, endpoint, message, severity }) => {
+const sendAlert = async (input = {}) => {
   try {
+    const safeAlert = sanitizeAlertData(input);
     const alert = new Alert({
-      type,
-      ip,
-      endpoint,
-      message,
-      severity,
+      ...safeAlert,
       sent: false
     });
 
@@ -36,18 +35,18 @@ const sendAlert = async ({ type, ip, endpoint, message, severity }) => {
       await transporter.sendMail({
         from: process.env.ALERT_EMAIL_USER,
         to: process.env.ALERT_EMAIL_TO,
-        subject: `[SecureWatch Alert] ${severity.toUpperCase()} ${type}`,
-        text: `Alert type: ${type}\nIP: ${ip}\nEndpoint: ${endpoint || 'N/A'}\nSeverity: ${severity}\nMessage: ${message}`
+        subject: `[SecureWatch Alert] ${safeAlert.severity.toUpperCase()} ${safeAlert.type}`,
+        text: `Alert type: ${safeAlert.type}\nIP: ${safeAlert.ip}\nEndpoint: ${safeAlert.endpoint || 'N/A'}\nSeverity: ${safeAlert.severity}\nMessage: ${safeAlert.message}`
       });
       alert.sent = true;
     } else {
-      console.log(`Alert: ${type} - ${message} (IP: ${ip}, endpoint: ${endpoint})`);
+      console.log(`Alert: ${safeAlert.type} severity=${safeAlert.severity} ip=${safeAlert.ip} endpoint=${safeAlert.endpoint || 'N/A'}`);
     }
 
     await alert.save();
     return alert;
   } catch (error) {
-    console.error('Error sending security alert:', error);
+    logSafeError('Error sending security alert', error);
   }
 };
 

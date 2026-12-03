@@ -1,4 +1,6 @@
 import { io } from 'socket.io-client';
+import { clearStoredAuth, getAuthToken, getStoredUser } from './auth';
+import { canAccessRealtimeEvents } from './permissions';
 
 function getSameOriginUrl() {
   if (typeof window !== 'undefined' && window.location?.origin) {
@@ -31,7 +33,8 @@ const SOCKET_URL = resolveSocketUrl();
 export const socket = io(SOCKET_URL, {
   transports: ['websocket', 'polling'],
   withCredentials: true,
-  autoConnect: true,
+  autoConnect: false,
+  auth: (callback) => callback({ token: getAuthToken() }),
   reconnection: true,
   reconnectionAttempts: Infinity,
   reconnectionDelay: 500,
@@ -50,6 +53,14 @@ export const SOCKET_EVENTS = {
 };
 
 export function connectSocket() {
+  const token = getAuthToken();
+
+  if (!token || !canAccessRealtimeEvents(getStoredUser())) {
+    return disconnectSocket();
+  }
+
+  socket.auth = { token };
+
   if (!socket.connected) {
     socket.connect();
   }
@@ -63,6 +74,29 @@ export function disconnectSocket() {
   }
 
   return socket;
+}
+
+socket.on('connect_error', error => {
+  if (/unauthorized|invalid token|revoked|expired/i.test(String(error?.message || ''))) {
+    clearStoredAuth();
+  }
+});
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('securewatch-auth-changed', () => {
+    const token = getAuthToken();
+    if (token) {
+      connectSocket();
+    } else {
+      disconnectSocket();
+    }
+  });
+
+  // Resume a still-valid session after a browser refresh, but never connect
+  // before the user has authenticated.
+  if (getAuthToken()) {
+    connectSocket();
+  }
 }
 
 export function getSocketStatus() {

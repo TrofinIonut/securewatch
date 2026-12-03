@@ -197,6 +197,11 @@ function UserManagement() {
       return;
     }
 
+    if (form.password.length < 12) {
+      setError('Passwords must contain at least 12 characters.');
+      return;
+    }
+
     try {
       setSavingCreate(true);
       setMessage('');
@@ -305,6 +310,11 @@ function UserManagement() {
   const resetSelectedPassword = async () => {
     if (!selectedUser || !passwordReset.trim()) {
       setError('Enter a new password first.');
+      return;
+    }
+
+    if (passwordReset.length < 12) {
+      setError('Passwords must contain at least 12 characters.');
       return;
     }
 
@@ -426,9 +436,11 @@ function UserManagement() {
                   Password
                   <input
                     type="password"
+                    minLength={12}
+                    required
                     value={form.password}
                     onChange={(event) => updateCreateForm('password', event.target.value)}
-                    placeholder="minimum 6 characters"
+                    placeholder="at least 12 characters"
                   />
                 </label>
               </div>
@@ -626,9 +638,11 @@ function UserManagement() {
                     New Password
                     <input
                       type="password"
+                      minLength={12}
+                      required
                       value={passwordReset}
                       onChange={(event) => setPasswordReset(event.target.value)}
-                      placeholder="minimum 6 characters"
+                      placeholder="at least 12 characters"
                     />
                   </label>
 
@@ -636,7 +650,7 @@ function UserManagement() {
                     type="button"
                     className="users23-danger-btn"
                     onClick={resetSelectedPassword}
-                    disabled={savingPassword || !passwordReset.trim()}
+                    disabled={savingPassword || passwordReset.length < 12}
                   >
                     {savingPassword ? 'Resetting...' : 'Reset Password'}
                   </button>

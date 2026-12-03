@@ -1,6 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { sanitizeWorkflowNotes } = require('../security/workflowNotes');
+const { writeJsonAtomically } = require('./atomicJsonFile');
+const { logSafeError } = require('../security/safeError');
 
 const WORKFLOW_FILE = path.join(__dirname, '..', 'alert-workflow.json');
 
@@ -50,7 +53,7 @@ function getActor(user) {
 function createNote(text, user) {
   return {
     id: crypto.randomBytes(8).toString('hex'),
-    text: String(text || '').trim(),
+    text: sanitizeWorkflowNotes([{ text }])[0]?.text || '',
     createdAt: new Date().toISOString(),
     createdBy: getActor(user)
   };
@@ -93,7 +96,7 @@ async function loadStore() {
 
     return cachedStore;
   } catch (error) {
-    console.error('Failed to load alert workflow store:', error.message);
+    logSafeError('Failed to load alert workflow store', error);
     cachedStore = createEmptyStore();
     return cachedStore;
   }
@@ -105,11 +108,7 @@ async function saveStore(store) {
     updatedAt: new Date().toISOString()
   };
 
-  await fs.promises.writeFile(
-    WORKFLOW_FILE,
-    JSON.stringify(nextStore, null, 2),
-    'utf8'
-  );
+  await writeJsonAtomically(WORKFLOW_FILE, nextStore);
 
   cachedStore = nextStore;
 
@@ -124,7 +123,10 @@ async function getWorkflow(alertId) {
     return null;
   }
 
-  return store.alerts[id] || defaultWorkflow(id);
+  return {
+    ...(store.alerts[id] || defaultWorkflow(id)),
+    analystNotes: sanitizeWorkflowNotes((store.alerts[id] || defaultWorkflow(id)).analystNotes)
+  };
 }
 
 async function getWorkflows(alertIds = []) {
@@ -135,7 +137,8 @@ async function getWorkflows(alertIds = []) {
     .map(id => String(id || '').trim())
     .filter(Boolean)
     .forEach(id => {
-      result[id] = store.alerts[id] || defaultWorkflow(id);
+      const workflow = store.alerts[id] || defaultWorkflow(id);
+      result[id] = { ...workflow, analystNotes: sanitizeWorkflowNotes(workflow.analystNotes) };
     });
 
   return result;
@@ -157,9 +160,9 @@ async function updateWorkflow(alertId, patch = {}, user = null) {
     ...patch,
     alertId: id,
     status: normalizeStatus(patch.status || existing.status),
-    analystNotes: Array.isArray(patch.analystNotes)
-      ? patch.analystNotes
-      : existing.analystNotes || [],
+    analystNotes: sanitizeWorkflowNotes(
+      Array.isArray(patch.analystNotes) ? patch.analystNotes : existing.analystNotes || []
+    ),
     updatedAt: now,
     updatedBy: getActor(user)
   };

@@ -3,6 +3,8 @@ const AttackLog = require('../models/AttackLog');
 const { getClientIP, isWhitelisted } = require('./ipBlocker');
 const learningModel = require('../services/learningModel');
 const { getPolicySync } = require('../services/securityPolicyStore');
+const { getInspectionFailureMode } = require('../config/securityConfig');
+const { logSafeError } = require('../security/safeError');
 
 const { buildRequestArtifacts } = require('../security/normalizer');
 const { scanRequest, summarizeDetections } = require('../security/ruleEngine');
@@ -81,7 +83,7 @@ function isStaticBrowserPath(path) {
 function shouldSkipPath(path, policy) {
   const normalizedPath = String(path || '');
 
-  if (INTERNAL_PATH_PREFIXES.some(prefix => normalizedPath.startsWith(prefix))) {
+  if (INTERNAL_PATH_PREFIXES.some(prefix => normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`))) {
     return true;
   }
 
@@ -156,7 +158,10 @@ async function safeScoreWithLearningModel({
       behaviorData
     );
   } catch (error) {
-    console.error('Learning model scoring failed:', error.message);
+    logSafeError('Learning model scoring failed', error, req?.id);
+    if (getInspectionFailureMode(process.env) === 'closed') {
+      throw error;
+    }
 
     return {
       probability: 0,
@@ -165,7 +170,6 @@ async function safeScoreWithLearningModel({
       isSuspicious: false,
       features: {},
       featureContributions: [],
-      error: error.message
     };
   }
 }
@@ -188,7 +192,7 @@ async function countRecentIpIncidents(ip) {
       return timestamp >= cutoff;
     }).length;
   } catch (error) {
-    console.error('Could not count recent IP incidents:', error.message);
+    logSafeError('Could not count recent IP incidents', error);
     return 0;
   }
 }
@@ -387,7 +391,17 @@ async function securityMonitor(req, res, next) {
 
     return next();
   } catch (error) {
-    console.error(`SecureWatch monitor error requestId=${req.id || 'unknown'}:`, error);
+    logSafeError('SecureWatch monitor error', error, req.id);
+
+    if (getInspectionFailureMode(process.env) === 'closed') {
+      res.setHeader('X-SecureWatch-Inspection', 'unavailable');
+      return res.status(503).json({
+        error: 'Security Inspection Unavailable',
+        message: 'SecureWatch could not inspect this request. Please retry later.',
+        requestId: req.id || null
+      });
+    }
+
     return next();
   }
 }

@@ -1,6 +1,8 @@
 const express = require('express');
 const axios = require('axios');
 const crypto = require('crypto');
+const { getSimulatorLimits, clampIterations, clampDelayMs } = require('../security/simulatorLimits');
+const { logSafeError } = require('../security/safeError');
 
 const AttackLog = require('../models/AttackLog');
 
@@ -8,8 +10,9 @@ const router = express.Router();
 
 const PORT = Number(process.env.PORT || 5000);
 const BASE_URL = process.env.SIMULATOR_BASE_URL || `http://localhost:${PORT}`;
-const REQUEST_TIMEOUT_MS = Number(process.env.SIMULATOR_TIMEOUT_MS || 5000);
-const MAX_ITERATIONS = Number(process.env.SIMULATOR_MAX_ITERATIONS || 50);
+const SIMULATOR_LIMITS = getSimulatorLimits(process.env);
+const REQUEST_TIMEOUT_MS = SIMULATOR_LIMITS.timeoutMs;
+const MAX_ITERATIONS = SIMULATOR_LIMITS.maxIterations;
 
 const RESERVED_TEST_NETWORKS = [
   '192.0.2',
@@ -62,16 +65,6 @@ function safeStringify(value) {
   } catch (error) {
     return String(value);
   }
-}
-
-function clampIterations(value) {
-  const parsed = Number.parseInt(value, 10);
-
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    return 1;
-  }
-
-  return Math.min(parsed, MAX_ITERATIONS);
 }
 
 function getHeader(headers, name) {
@@ -553,6 +546,7 @@ function buildHeaders({
   const headers = {
     'User-Agent': 'SecureWatch-Simulator/2.0',
     Accept: 'application/json, text/plain, */*',
+    'X-SecureWatch-Simulated-IP': attackerIP,
     'X-Forwarded-For': attackerIP,
     'X-Real-IP': attackerIP,
     'X-SecureWatch-Simulation': runId,
@@ -1111,7 +1105,7 @@ router.post('/attack', async (req, res) => {
       payloads,
       runId,
       reuseIp: reuseIp !== undefined ? Boolean(reuseIp) : Boolean(scenario.reuseIpByDefault),
-      delayMs: Number(delayMs || 0),
+      delayMs: clampDelayMs(delayMs, SIMULATOR_LIMITS.maxDelayMs),
       options: {
         includeOrigin: scenario.id === 'csrf'
       }
@@ -1125,10 +1119,10 @@ router.post('/attack', async (req, res) => {
       results
     });
   } catch (error) {
-    console.error('Simulator error:', error);
+    logSafeError('Simulator request failed', error, req.id);
 
     res.status(500).json({
-      error: error.message
+      error: 'Simulator operation could not be completed.'
     });
   }
 });
@@ -1183,7 +1177,7 @@ router.post('/run', async (req, res) => {
       payloads,
       runId,
       reuseIp: reuseIp !== undefined ? Boolean(reuseIp) : Boolean(scenario.reuseIpByDefault),
-      delayMs: Number(delayMs || 0),
+      delayMs: clampDelayMs(delayMs, SIMULATOR_LIMITS.maxDelayMs),
       options: {
         omitAcceptLanguage,
         includeOrigin: includeOrigin !== undefined ? Boolean(includeOrigin) : scenario.id === 'csrf',
@@ -1199,10 +1193,10 @@ router.post('/run', async (req, res) => {
       results
     });
   } catch (error) {
-    console.error('Validation run error:', error);
+    logSafeError('Simulator validation failed', error, req.id);
 
     res.status(500).json({
-      error: error.message
+      error: 'Simulator operation could not be completed.'
     });
   }
 });
@@ -1244,7 +1238,7 @@ router.post('/run-all', async (req, res) => {
         payloads,
         runId,
         reuseIp: reuseIp !== undefined ? Boolean(reuseIp) : Boolean(scenario.reuseIpByDefault),
-        delayMs: Number(delayMs || 0),
+        delayMs: clampDelayMs(delayMs, SIMULATOR_LIMITS.maxDelayMs),
         options: {
           includeOrigin: scenario.id === 'csrf'
         }
@@ -1267,10 +1261,10 @@ router.post('/run-all', async (req, res) => {
       results: shapedResults
     });
   } catch (error) {
-    console.error('Full validation run error:', error);
+    logSafeError('Simulator full validation failed', error, req.id);
 
     res.status(500).json({
-      error: error.message
+      error: 'Simulator operation could not be completed.'
     });
   }
 });

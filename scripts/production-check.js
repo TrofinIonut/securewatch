@@ -5,6 +5,7 @@ const rootDir = path.join(__dirname, '..');
 const backendDir = path.join(rootDir, 'backend');
 const frontendDir = path.join(rootDir, 'frontend');
 const frontendBuildDir = path.join(frontendDir, 'build');
+const { getProductionConfigIssues } = require('../backend/config/securityConfig');
 const backendEnvPath = path.join(backendDir, '.env');
 
 function printTitle(title) {
@@ -55,30 +56,7 @@ function fileExists(relativePath) {
   return fs.existsSync(path.join(rootDir, relativePath));
 }
 
-function isPlaceholderSecret(value) {
-  if (!value) {
-    return true;
-  }
 
-  const text = String(value).trim();
-  const normalized = text.toLowerCase();
-
-  return (
-    text.length < 32 ||
-    normalized.includes('change-this') ||
-    normalized.includes('changethis') ||
-    normalized.includes('placeholder') ||
-    normalized.includes('development-secret')
-  );
-}
-
-function isDefaultAdminPassword(value) {
-  return String(value || 'admin123') === 'admin123';
-}
-
-function isTrue(value) {
-  return String(value || '').toLowerCase() === 'true';
-}
 
 function getPort(env) {
   const value = Number(env.PORT || 5000);
@@ -101,7 +79,9 @@ function getProductionOrigin(env) {
 }
 
 function collectReadiness({ strict = false } = {}) {
-  const env = getCombinedEnv();
+  // start:prod always forces NODE_ENV=production, so readiness must assess
+  // the exact security mode the child process will actually use.
+  const env = { ...getCombinedEnv(), NODE_ENV: 'production' };
   const errors = [];
   const warnings = [];
   const info = [];
@@ -129,42 +109,10 @@ function collectReadiness({ strict = false } = {}) {
     errors.push('frontend/build/index.html is missing. Run npm run build before npm run start:prod.');
   }
 
-  if (isPlaceholderSecret(env.SECUREWATCH_AUTH_SECRET)) {
-    errors.push('SECUREWATCH_AUTH_SECRET is missing, too short, or still uses a placeholder value.');
-  }
+  errors.push(...getProductionConfigIssues(env));
 
   if (!env.SECUREWATCH_ADMIN_USERNAME) {
-    warnings.push('SECUREWATCH_ADMIN_USERNAME is missing. The backend will fall back to admin.');
-  }
-
-  if (isDefaultAdminPassword(env.SECUREWATCH_ADMIN_PASSWORD)) {
-    const message = 'Default local administrator password is still active. Change SECUREWATCH_ADMIN_PASSWORD before real deployment.';
-
-    if (strict) {
-      errors.push(message);
-    } else {
-      warnings.push(message);
-    }
-  }
-
-  if (isTrue(env.ALLOW_RESET_DATA)) {
-    const message = 'ALLOW_RESET_DATA=true allows runtime data reset. Keep this false outside controlled local testing.';
-
-    if (strict) {
-      errors.push(message);
-    } else {
-      warnings.push(message);
-    }
-  }
-
-  if (isTrue(env.CSRF_ENFORCEMENT_DISABLED)) {
-    const message = 'CSRF_ENFORCEMENT_DISABLED=true disables CSRF enforcement. Keep this false outside controlled local testing.';
-
-    if (strict) {
-      errors.push(message);
-    } else {
-      warnings.push(message);
-    }
+    warnings.push('SECUREWATCH_ADMIN_USERNAME is missing. The backend will use the default username "admin".');
   }
 
   if (String(env.NODE_ENV || '').toLowerCase() === 'production' && env.TRUST_PROXY === undefined) {
@@ -175,6 +123,22 @@ function collectReadiness({ strict = false } = {}) {
     warnings.push('Frontend origin is not configured. The production starter will use localhost with the backend port.');
   }
 
+  const configuredOrigin = env.FRONTEND_ORIGIN_PRODUCTION || env.FRONTEND_ORIGIN;
+  if (configuredOrigin) {
+    try {
+      const originUrl = new URL(configuredOrigin);
+      if (originUrl.protocol !== 'https:' && !['localhost', '127.0.0.1', '::1'].includes(originUrl.hostname)) {
+        warnings.push('The configured public frontend origin uses HTTP instead of HTTPS. Terminate TLS at a trusted reverse proxy before exposing SecureWatch.');
+      }
+    } catch (error) {
+      // The pure production configuration validator reports malformed origins.
+    }
+  }
+
+  if (String(env.TRUST_PROXY || '').trim().toLowerCase() === 'true') {
+    warnings.push('TRUST_PROXY=true trusts exactly one proxy hop. Confirm that the backend is reachable only through that trusted proxy.');
+  }
+
   if (!env.RATE_LIMIT_MAX || Number(env.RATE_LIMIT_MAX) <= 0) {
     warnings.push('RATE_LIMIT_MAX is missing or invalid. Using backend defaults.');
   }
@@ -183,12 +147,28 @@ function collectReadiness({ strict = false } = {}) {
     warnings.push('STRICT_RATE_LIMIT_MAX is missing or invalid. Using backend defaults.');
   }
 
-  if (!env.JSON_BODY_LIMIT) {
-    warnings.push('JSON_BODY_LIMIT is missing. Using backend defaults.');
+  const configuredBodyLimit = Number(env.SECUREWATCH_MAX_REQUEST_BODY_BYTES || 64 * 1024);
+  const configuredUrlLimit = Number(env.SECUREWATCH_MAX_REQUEST_URL_BYTES || 8 * 1024);
+  if (!Number.isSafeInteger(configuredBodyLimit) || configuredBodyLimit <= 0) {
+    warnings.push('SECUREWATCH_MAX_REQUEST_BODY_BYTES is invalid. The backend will use its bounded default.');
+  }
+  if (!Number.isSafeInteger(configuredUrlLimit) || configuredUrlLimit <= 0) {
+    warnings.push('SECUREWATCH_MAX_REQUEST_URL_BYTES is invalid. The backend will use its bounded default.');
   }
 
-  if (!env.WHITELISTED_IPS) {
-    warnings.push('WHITELISTED_IPS is missing. Localhost may not be treated as trusted.');
+  if (String(env.WHITELISTED_IPS || '').split(',').some(value =>
+    ['127.0.0.1', '::1', 'localhost', '::ffff:127.0.0.1'].includes(value.trim().toLowerCase())
+  )) {
+    warnings.push('WHITELISTED_IPS includes a loopback address. A local reverse proxy may make all clients appear trusted; review this before production.');
+  }
+
+  warnings.push('The current backend persists application data in a local JSON file. It is a single-process prototype store, not a transactional or multi-instance production database.');
+  warnings.push('Rate-limit, CSRF-token, and behavioural-analysis state is held in process memory and is not shared across multiple backend instances.');
+  warnings.push('The browser currently stores its JWT in localStorage. An XSS vulnerability could expose it; keep a strict frontend security posture and consider an HttpOnly Secure SameSite cookie migration before internet-facing production.');
+
+  if (strict && warnings.length > 0) {
+    errors.push(...warnings);
+    warnings.length = 0;
   }
 
   info.push(`Project root: ${rootDir}`);
@@ -197,6 +177,8 @@ function collectReadiness({ strict = false } = {}) {
   info.push(`Backend env file: ${backendEnvPath}`);
   info.push(`Production port: ${getPort(env)}`);
   info.push(`Production origin: ${getProductionOrigin(env)}`);
+  info.push(`Maximum request body: ${configuredBodyLimit} bytes (hard cap 1048576)`);
+  info.push(`Maximum request URL: ${configuredUrlLimit} bytes (hard cap 65536)`);
   info.push(`Strict mode: ${strict ? 'enabled' : 'disabled'}`);
 
   return {
@@ -270,5 +252,4 @@ module.exports = {
   collectReadiness,
   printReadiness,
   readEnvFile,
-  isPlaceholderSecret
 };

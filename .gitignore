@@ -42,3 +42,8 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+
+# Sensitive runtime data backups
+backend/data/securewatch-users.json.*
+backend/data/*.backup*
+backend/data/*.bak

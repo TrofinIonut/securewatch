@@ -4,12 +4,19 @@ const AttackLog = require('../models/AttackLog');
 const { sendAlert } = require('./alertService');
 const { getClientIP } = require('./ipBlocker');
 const { getPolicySync } = require('../services/securityPolicyStore');
+const { redactUrl, redactSensitiveText, redactSensitiveValue } = require('../security/redaction');
+const { logSafeError } = require('../security/safeError');
 
 const csrfTokens = new Map();
 
-const CSRF_TOKEN_LIFETIME_MS = Number(
-  process.env.CSRF_TOKEN_LIFETIME_MS || 15 * 60 * 1000
-);
+const configuredLifetime = Number(process.env.CSRF_TOKEN_LIFETIME_MS || 15 * 60 * 1000);
+const CSRF_TOKEN_LIFETIME_MS = Number.isSafeInteger(configuredLifetime)
+  ? Math.min(Math.max(configuredLifetime, 60 * 1000), 60 * 60 * 1000)
+  : 15 * 60 * 1000;
+const configuredMaxTokens = Number(process.env.SECUREWATCH_CSRF_MAX_TOKENS || 10000);
+const MAX_CSRF_TOKENS = Number.isSafeInteger(configuredMaxTokens) && configuredMaxTokens > 0
+  ? Math.min(configuredMaxTokens, 100000)
+  : 10000;
 
 const PROTECTED_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -45,6 +52,11 @@ function cleanupTokens() {
   }
 }
 
+const csrfCleanupTimer = setInterval(cleanupTokens, 60 * 1000);
+if (typeof csrfCleanupTimer.unref === 'function') {
+  csrfCleanupTimer.unref();
+}
+
 function getTokenFromRequest(req) {
   return (
     req.get('x-csrf-token') ||
@@ -55,8 +67,12 @@ function getTokenFromRequest(req) {
   );
 }
 
+function matchesRoute(path, route) {
+  return path === route || path.startsWith(`${route}/`);
+}
+
 function isAlwaysExempt(req) {
-  return ALWAYS_EXEMPT_ROUTES.some(route => req.path.startsWith(route));
+  return ALWAYS_EXEMPT_ROUTES.some(route => matchesRoute(req.path, route));
 }
 
 function shouldProtectRoute(req) {
@@ -82,12 +98,12 @@ function shouldProtectRoute(req) {
     return true;
   }
 
-  if (req.path.startsWith('/api/site')) {
+  if (matchesRoute(req.path, '/api/site')) {
     return true;
   }
 
   if (
-    req.path.startsWith('/api/security') &&
+    matchesRoute(req.path, '/api/security') &&
     process.env.CSRF_PROTECT_ADMIN === 'true'
   ) {
     return true;
@@ -98,6 +114,12 @@ function shouldProtectRoute(req) {
 
 function createCsrfToken(req) {
   cleanupTokens();
+
+  while (csrfTokens.size >= MAX_CSRF_TOKENS) {
+    const oldestToken = csrfTokens.keys().next().value;
+    if (oldestToken === undefined) break;
+    csrfTokens.delete(oldestToken);
+  }
 
   const token = crypto.randomBytes(32).toString('hex');
   const ip = getClientIP(req);
@@ -145,8 +167,11 @@ function toPublicAttackLog(attackLog) {
     attackType: attackLog.attackType,
     endpoint: attackLog.endpoint,
     method: attackLog.method,
-    userAgent: attackLog.userAgent,
-    payload: attackLog.payload,
+    userAgent: redactSensitiveText(attackLog.userAgent || ''),
+    payload: {
+      ...redactSensitiveValue(attackLog.payload || {}),
+      url: redactUrl(attackLog.payload?.url || '')
+    },
     severity: attackLog.severity,
     signature: attackLog.signature,
     score: attackLog.score,
@@ -168,15 +193,15 @@ async function logCsrfFailure(req, reason) {
     attackType: 'CSRF Attempt',
     endpoint: req.path,
     method: req.method,
-    userAgent: req.get('user-agent') || 'Unknown',
+    userAgent: redactSensitiveText(req.get('user-agent') || 'Unknown'),
     payload: {
-      url: req.originalUrl,
+      url: redactUrl(req.originalUrl),
       reason,
       headers: {
-        'user-agent': req.get('user-agent') || '',
+        'user-agent': redactSensitiveText(req.get('user-agent') || ''),
         'content-type': req.get('content-type') || '',
         origin: req.get('origin') || '',
-        referer: req.get('referer') || req.get('referrer') || ''
+        referer: redactUrl(req.get('referer') || req.get('referrer') || '')
       },
       policy: {
         csrfProtectionEnabled: policy.csrfProtectionEnabled !== false,
@@ -237,7 +262,7 @@ async function rejectCsrf(req, res, reason) {
   try {
     await logCsrfFailure(req, reason);
   } catch (error) {
-    console.error('Error logging CSRF failure:', error.message);
+    logSafeError('Error logging CSRF failure', error, req.id);
   }
 
   res.setHeader('X-SecureWatch-Detected', 'true');

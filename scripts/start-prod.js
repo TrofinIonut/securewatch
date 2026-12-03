@@ -62,7 +62,8 @@ function startBackendProduction(readiness) {
 function main() {
   printTitle('SecureWatch production startup');
 
-  const strict = process.argv.includes('--strict');
+  const explicitlyAllowWarnings = process.argv.includes('--allow-warnings');
+  const strict = !explicitlyAllowWarnings || process.argv.includes('--strict');
   const readiness = collectReadiness({ strict });
 
   printReadiness(readiness);
@@ -70,6 +71,10 @@ function main() {
   if (!readiness.ok) {
     console.error('Startup stopped because production readiness checks failed.');
     process.exit(1);
+  }
+
+  if (explicitlyAllowWarnings) {
+    console.warn('WARNING: Production readiness warnings were explicitly allowed. Keep this run local and do not expose it to the internet.');
   }
 
   console.log('Starting SecureWatch as one production-style app...');

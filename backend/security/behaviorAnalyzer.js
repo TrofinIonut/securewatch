@@ -1,18 +1,23 @@
 const { HONEYPOT_PATHS } = require('./attackRules');
 
-const MAX_MAP_SIZE = 10000;
+const MAX_MAP_SIZE = 3000;
+const MAX_TRACKED_PATH_LENGTH = 256;
 
-const VELOCITY_WINDOW_MS = Number(process.env.SECUREWATCH_VELOCITY_WINDOW_MS || 60 * 1000);
-const VELOCITY_THRESHOLD = Number(process.env.SECUREWATCH_VELOCITY_THRESHOLD || 30);
+function boundedInteger(value, fallback, min, max) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? Math.min(Math.max(parsed, min), max) : fallback;
+}
 
-const PATH_DIVERSITY_THRESHOLD = Number(
-  process.env.SECUREWATCH_PATH_DIVERSITY_THRESHOLD || 10
-);
+const VELOCITY_WINDOW_MS = boundedInteger(process.env.SECUREWATCH_VELOCITY_WINDOW_MS, 60 * 1000, 5 * 1000, 60 * 60 * 1000);
+const VELOCITY_THRESHOLD = boundedInteger(process.env.SECUREWATCH_VELOCITY_THRESHOLD, 30, 5, 10000);
 
-const LOGIN_WINDOW_MS = Number(process.env.SECUREWATCH_LOGIN_WINDOW_MS || 5 * 60 * 1000);
-const LOGIN_THRESHOLD = Number(process.env.SECUREWATCH_LOGIN_THRESHOLD || 5);
+const PATH_DIVERSITY_THRESHOLD = boundedInteger(process.env.SECUREWATCH_PATH_DIVERSITY_THRESHOLD, 10, 1, 40);
+const MAX_PATHS_PER_IP = PATH_DIVERSITY_THRESHOLD + 10;
 
-const MAX_INPUT_LENGTH = Number(process.env.SECUREWATCH_MAX_INPUT_LENGTH || 5000);
+const LOGIN_WINDOW_MS = boundedInteger(process.env.SECUREWATCH_LOGIN_WINDOW_MS, 5 * 60 * 1000, 30 * 1000, 60 * 60 * 1000);
+const LOGIN_THRESHOLD = boundedInteger(process.env.SECUREWATCH_LOGIN_THRESHOLD, 5, 2, 100);
+
+const MAX_INPUT_LENGTH = boundedInteger(process.env.SECUREWATCH_MAX_INPUT_LENGTH, 5000, 512, 50000);
 
 const requestVelocity = new Map();
 const loginAttempts = new Map();
@@ -45,7 +50,10 @@ function cleanupOldEntries() {
   }
 }
 
-setInterval(cleanupOldEntries, 10 * 60 * 1000);
+const cleanupTimer = setInterval(cleanupOldEntries, 10 * 60 * 1000);
+if (typeof cleanupTimer.unref === 'function') {
+  cleanupTimer.unref();
+}
 
 function createFinding({
   id,
@@ -88,7 +96,10 @@ function analyzeRequestVelocity(ip, path) {
   }
 
   data.count += 1;
-  data.paths.add(path);
+  const pathKey = String(path || '/').slice(0, MAX_TRACKED_PATH_LENGTH);
+  if (data.paths.size < MAX_PATHS_PER_IP || data.paths.has(pathKey)) {
+    data.paths.add(pathKey);
+  }
 
   requestVelocity.set(ip, data);
   enforceMapLimit(requestVelocity);
@@ -318,8 +329,23 @@ function resetBehaviorState() {
   loginAttempts.clear();
 }
 
+function getBehaviorLimits() {
+  return {
+    maxTrackedClients: MAX_MAP_SIZE,
+    maxPathsPerClient: MAX_PATHS_PER_IP,
+    maxTrackedPathLength: MAX_TRACKED_PATH_LENGTH,
+    maxInputLength: MAX_INPUT_LENGTH,
+    velocityWindowMs: VELOCITY_WINDOW_MS,
+    velocityThreshold: VELOCITY_THRESHOLD,
+    pathDiversityThreshold: PATH_DIVERSITY_THRESHOLD,
+    loginWindowMs: LOGIN_WINDOW_MS,
+    loginThreshold: LOGIN_THRESHOLD
+  };
+}
+
 module.exports = {
   analyzeRequest,
   resetBehaviorState,
-  isHoneypotPath
+  isHoneypotPath,
+  getBehaviorLimits
 };

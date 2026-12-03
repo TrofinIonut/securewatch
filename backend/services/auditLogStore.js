@@ -1,9 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { redactSensitiveText, redactSensitiveValue } = require('../security/redaction');
+const { writeJsonAtomically } = require('./atomicJsonFile');
+const { logSafeError } = require('../security/safeError');
 
 const AUDIT_FILE = path.join(__dirname, '..', 'audit-log.json');
-const MAX_AUDIT_EVENTS = Number(process.env.SECUREWATCH_AUDIT_MAX_EVENTS || 1500);
+const configuredMaxEvents = Number(process.env.SECUREWATCH_AUDIT_MAX_EVENTS || 1500);
+const MAX_AUDIT_EVENTS = Number.isSafeInteger(configuredMaxEvents) && configuredMaxEvents > 0
+  ? Math.min(configuredMaxEvents, 100000)
+  : 1500;
 
 let cachedStore = null;
 
@@ -36,10 +42,9 @@ function getActorFromRequest(req) {
 }
 
 function getIpFromRequest(req) {
-  return req?.ip ||
-    req?.headers?.['x-forwarded-for'] ||
-    req?.socket?.remoteAddress ||
-    'unknown';
+  // req.ip already applies Express's configured trusted-proxy policy. Never
+  // trust X-Forwarded-For directly because clients can supply that header.
+  return req?.ip || req?.socket?.remoteAddress || 'unknown';
 }
 
 function normalizeSeverity(value) {
@@ -74,7 +79,7 @@ async function loadStore() {
 
     return cachedStore;
   } catch (error) {
-    console.error('Failed to load audit log store:', error.message);
+    logSafeError('Failed to load audit log store', error);
     cachedStore = createEmptyStore();
     return cachedStore;
   }
@@ -89,11 +94,7 @@ async function saveStore(store) {
     updatedAt: new Date().toISOString()
   };
 
-  await fs.promises.writeFile(
-    AUDIT_FILE,
-    JSON.stringify(nextStore, null, 2),
-    'utf8'
-  );
+  await writeJsonAtomically(AUDIT_FILE, nextStore);
 
   cachedStore = nextStore;
 
@@ -107,17 +108,17 @@ async function addAuditEvent(event = {}, req = null) {
     const nextEvent = {
       id: crypto.randomBytes(10).toString('hex'),
       timestamp: new Date().toISOString(),
-      actor: event.actor || getActorFromRequest(req),
-      action: event.action || 'unknown.action',
+      actor: redactSensitiveText(event.actor || getActorFromRequest(req)),
+      action: redactSensitiveText(event.action || 'unknown.action'),
       type: event.type || 'system',
       severity: normalizeSeverity(event.severity),
       entityType: event.entityType || null,
-      entityId: event.entityId || null,
-      message: event.message || 'Audit event recorded.',
-      metadata: event.metadata || {},
+      entityId: event.entityId === undefined ? null : redactSensitiveValue(event.entityId),
+      message: redactSensitiveText(event.message || 'Audit event recorded.'),
+      metadata: redactSensitiveValue(event.metadata || {}),
       requestId: req?.id || null,
       ip: event.ip || getIpFromRequest(req),
-      userAgent: req?.headers?.['user-agent'] || null
+      userAgent: redactSensitiveText(req?.headers?.['user-agent'] || '') || null
     };
 
     store.events.unshift(nextEvent);
@@ -126,7 +127,7 @@ async function addAuditEvent(event = {}, req = null) {
 
     return nextEvent;
   } catch (error) {
-    console.error('Failed to record audit event:', error.message);
+    logSafeError('Failed to record audit event', error);
     return null;
   }
 }
@@ -167,12 +168,36 @@ async function listAuditEvents(options = {}) {
   const paged = events.slice(offset, offset + limit);
 
   return {
-    events: paged,
+    events: paged.map(event => redactSensitiveValue(event)),
     total,
     limit,
     offset,
     hasMore: offset + limit < total
   };
+}
+
+
+async function pruneAuditEvents(cutoffIso) {
+  const cutoff = new Date(cutoffIso).getTime();
+  if (!Number.isFinite(cutoff)) {
+    throw new Error('A valid audit retention cutoff is required.');
+  }
+
+  const store = await loadStore();
+  const before = store.events.length;
+  store.events = store.events.filter(event => {
+    const timestamp = new Date(event.timestamp || 0).getTime();
+    // Preserve malformed timestamps for manual review rather than silently
+    // deleting records whose age cannot be established.
+    return !Number.isFinite(timestamp) || timestamp >= cutoff;
+  });
+
+  const deletedCount = before - store.events.length;
+  if (deletedCount > 0) {
+    await saveStore(store);
+  }
+
+  return deletedCount;
 }
 
 async function getAuditStats() {
@@ -213,5 +238,6 @@ async function getAuditStats() {
 module.exports = {
   addAuditEvent,
   listAuditEvents,
-  getAuditStats
+  getAuditStats,
+  pruneAuditEvents
 };

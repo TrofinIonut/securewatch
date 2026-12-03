@@ -7,6 +7,7 @@ const {
   updateUser,
   deleteUser,
   resetUserPassword,
+  sanitizeUser,
   VALID_ROLES
 } = require('../services/userStore');
 
@@ -14,6 +15,13 @@ const router = express.Router();
 
 function getActor(req) {
   return req.user?.username || req.authUser?.username || 'system';
+}
+
+function disconnectUserSessions(req, username) {
+  const io = req.app?.locals?.io;
+  if (io && username) {
+    io.in(`user:${String(username).trim().toLowerCase()}`).disconnectSockets(true);
+  }
 }
 
 function sendSuccess(res, payload = {}) {
@@ -62,15 +70,8 @@ router.get('/:username', (req, res) => {
       return sendError(res, 404, 'User not found.');
     }
 
-    const {
-      password,
-      passwordHash,
-      passwordSalt,
-      ...safeUser
-    } = user;
-
     return sendSuccess(res, {
-      user: safeUser
+      user: sanitizeUser(user)
     });
   } catch (error) {
     return sendError(res, 500, error.message || 'Could not load user.');
@@ -146,6 +147,7 @@ router.put('/:username', (req, res) => {
       newPassword,
       updatedBy: getActor(req)
     });
+    disconnectUserSessions(req, username);
 
     return sendSuccess(res, {
       message: 'User updated successfully.',
@@ -184,6 +186,7 @@ router.patch('/:username', (req, res) => {
       newPassword,
       updatedBy: getActor(req)
     });
+    disconnectUserSessions(req, username);
 
     return sendSuccess(res, {
       message: 'User updated successfully.',
@@ -210,6 +213,7 @@ router.post('/:username/reset-password', (req, res) => {
     }
 
     const user = resetUserPassword(username, password);
+    disconnectUserSessions(req, username);
 
     return sendSuccess(res, {
       message: 'Password reset successfully.',
@@ -236,6 +240,7 @@ router.post('/:username/password', (req, res) => {
     }
 
     const user = resetUserPassword(username, password);
+    disconnectUserSessions(req, username);
 
     return sendSuccess(res, {
       message: 'Password changed successfully.',
@@ -253,6 +258,7 @@ router.delete('/:username', (req, res) => {
   try {
     const username = req.params.username;
     const user = deleteUser(username);
+    disconnectUserSessions(req, username);
 
     return sendSuccess(res, {
       message: 'User deleted successfully.',

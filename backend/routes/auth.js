@@ -3,18 +3,24 @@ const jwt = require('jsonwebtoken');
 
 const {
   authenticateUser,
-  ensureDefaultAdmin
+  ensureDefaultAdmin,
+  getUser,
+  revokeUserSessions
 } = require('../services/userStore');
+const { requireAuth } = require('../middleware/auth');
+const { TOKEN_ISSUER, TOKEN_AUDIENCE } = require('../services/authSession');
+const { logSafeError } = require('../security/safeError');
 
 const router = express.Router();
 
-const AUTH_SECRET =
-  process.env.SECUREWATCH_AUTH_SECRET ||
-  'securewatch-development-secret-change-this';
+const { getAuthSecret } = require('../config/securityConfig');
 
-const TOKEN_LIFETIME_SECONDS = Number(
-  process.env.SECUREWATCH_TOKEN_LIFETIME_SECONDS || 8 * 60 * 60
-);
+const AUTH_SECRET = getAuthSecret(process.env);
+
+const requestedTokenLifetime = Number(process.env.SECUREWATCH_TOKEN_LIFETIME_SECONDS || 8 * 60 * 60);
+const TOKEN_LIFETIME_SECONDS = Number.isFinite(requestedTokenLifetime)
+  ? Math.min(Math.max(Math.trunc(requestedTokenLifetime), 300), 8 * 60 * 60)
+  : 8 * 60 * 60;
 
 function getTokenExpiryDate() {
   return new Date(Date.now() + TOKEN_LIFETIME_SECONDS * 1000);
@@ -22,16 +28,21 @@ function getTokenExpiryDate() {
 
 function createToken(user) {
   const expiresAt = getTokenExpiryDate();
+  const currentUser = getUser(user.username);
 
   const token = jwt.sign(
     {
       username: user.username,
       name: user.name,
-      role: user.role
+      role: user.role,
+      tokenVersion: Number(currentUser?.tokenVersion || 1)
     },
     AUTH_SECRET,
     {
-      expiresIn: TOKEN_LIFETIME_SECONDS
+      algorithm: 'HS256',
+      expiresIn: TOKEN_LIFETIME_SECONDS,
+      issuer: TOKEN_ISSUER,
+      audience: TOKEN_AUDIENCE
     }
   );
 
@@ -39,48 +50,6 @@ function createToken(user) {
     token,
     expiresAt: expiresAt.toISOString()
   };
-}
-
-function getBearerToken(req) {
-  const header = req.headers.authorization || '';
-
-  if (!header.startsWith('Bearer ')) {
-    return null;
-  }
-
-  return header.slice('Bearer '.length).trim();
-}
-
-function verifyToken(req, res, next) {
-  const token = getBearerToken(req);
-
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      error: 'Authentication required',
-      message: 'Authentication required.',
-      requestId: req.id || null
-    });
-  }
-
-  try {
-    const decoded = jwt.verify(token, AUTH_SECRET);
-
-    req.user = {
-      username: decoded.username,
-      name: decoded.name || decoded.username,
-      role: decoded.role || 'viewer'
-    };
-
-    return next();
-  } catch (error) {
-    return res.status(401).json({
-      success: false,
-      error: 'Invalid token',
-      message: 'Your session is invalid or expired. Please log in again.',
-      requestId: req.id || null
-    });
-  }
 }
 
 router.post('/login', async (req, res) => {
@@ -119,25 +88,32 @@ router.post('/login', async (req, res) => {
       user
     });
   } catch (error) {
-    console.error('Login failed:', error);
+    logSafeError('Login failed', error, req.id);
 
+    const production = String(process.env.NODE_ENV || '').toLowerCase() === 'production';
     return res.status(500).json({
       success: false,
       error: 'Login failed',
-      message: error.message || 'Login failed.',
+      message: 'Authentication service unavailable.',
       requestId: req.id || null
     });
   }
 });
 
-router.get('/me', verifyToken, (req, res) => {
+router.get('/me', requireAuth, (req, res) => {
   return res.json({
     success: true,
     user: req.user
   });
 });
 
-router.post('/logout', verifyToken, (req, res) => {
+router.post('/logout', requireAuth, (req, res) => {
+  revokeUserSessions(req.user.username);
+  const io = req.app?.locals?.io;
+  if (io) {
+    io.in(`user:${req.user.username}`).disconnectSockets(true);
+  }
+
   return res.json({
     success: true,
     message: 'Logged out successfully.'

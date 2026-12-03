@@ -24,13 +24,10 @@ router.post('/comment', (req, res) => {
 });
 
 router.post('/login', (req, res) => {
+  // Demo endpoint intentionally always rejects credentials. It exists only to
+  // exercise request inspection and must never act as an authentication system.
   const username = sanitizeInput(req.body.username || '');
-  const password = sanitizeInput(req.body.password || '');
-
-  if (username === 'admin' && password === 'superSecretPassword123!') {
-    return res.json({ success: true, message: 'Login successful' });
-  }
-
+  void username;
   res.status(401).json({ success: false, message: 'Invalid credentials' });
 });
 

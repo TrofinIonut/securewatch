@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "protectionMode": "balanced",
+  "autoBlockEnabled": true,
+  "blockRequestScore": 75,
+  "blockIpScore": 90,
+  "blockIpAfterAttacks": 3,
+  "alertThreshold": "high",
+  "rateLimitEnabled": true,
+  "csrfProtectionEnabled": true,
+  "staticNoiseFilteringEnabled": true,
+  "honeypotMonitoringEnabled": true,
+  "learningModelEnabled": true,
+  "signatureDetectionEnabled": true,
+  "behaviorAnalysisEnabled": true,
+  "logSafeRequests": false,
+  "notifyOnCritical": true,
+  "retentionDays": 30,
+  "updatedBy": "example"
+}

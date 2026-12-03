@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 
 $BaseUrl = "http://localhost:5000"
 $RunId = "dq-" + (Get-Date -Format "yyyyMMddHHmmss")
@@ -259,7 +259,7 @@ if ($health.StatusCode -ne 200) {
         -Expected "HTTP 200" `
         -Actual "status=$($health.StatusCode)" `
         -Status "FAIL" `
-        -Details "Start SecureWatch first with npm run start:prod."
+        -Details "Start the backend in development mode first with npm run dev:backend. Test-only routes are intentionally unavailable in production."
 
     $Results | Format-Table -AutoSize
     exit 1
@@ -462,7 +462,7 @@ $passes = @($Results | Where-Object {
     $_.Status -eq "PASS"
 }).Count
 
-$reportPath = ".\securewatch-detection-quality-report.txt"
+$reportPath = Join-Path $PSScriptRoot "securewatch-detection-quality-report.txt"
 
 $Results |
     Sort-Object Group, Name |

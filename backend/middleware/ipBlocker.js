@@ -1,5 +1,7 @@
 const BlockedIP = require('../models/BlockedIP');
 const WhitelistedIP = require('../models/WhitelistedIP');
+const { logSafeError } = require('../security/safeError');
+const { cleanText } = require('../security/alertSanitizer');
 
 let blockedIPCache = new Set();
 let whitelistedIPCache = new Set();
@@ -11,21 +13,12 @@ const LOCALHOST_VALUES = [
   'localhost'
 ];
 
-function isTrustProxyEnabled() {
-  return (
-    process.env.TRUST_PROXY === 'true' ||
-    process.env.TRUST_PROXY === '1' ||
-    process.env.SECUREWATCH_TRUST_PROXY_HEADERS === 'true'
-  );
-}
-
 function normalizeIP(ip) {
   if (!ip) {
     return 'unknown';
   }
 
   let value = String(ip).trim();
-
   if (!value) {
     return 'unknown';
   }
@@ -42,7 +35,37 @@ function normalizeIP(ip) {
     return '127.0.0.1';
   }
 
-  return value;
+  return require('net').isIP(value) ? value.toLowerCase() : 'unknown';
+}
+
+function getSimulatorClientIP(req) {
+  if (String(process.env.NODE_ENV || '').toLowerCase() !== 'development') {
+    return null;
+  }
+
+  const requestPath = String(req?.path || req?.originalUrl || req?.url || '').split('?')[0];
+  if (!requestPath.startsWith('/api/test/')) {
+    return null;
+  }
+
+  const getHeader = name => {
+    if (typeof req?.get === 'function') {
+      return req.get(name) || '';
+    }
+    return req?.headers?.[name.toLowerCase()] || '';
+  };
+
+  const simulationId = String(getHeader('x-securewatch-simulation') || '');
+  if (!/^[A-Za-z0-9._:-]{1,128}$/.test(simulationId)) {
+    return null;
+  }
+
+  const simulatedIP = normalizeIP(getHeader('x-securewatch-simulated-ip'));
+  const allowedTestRanges = ['192.0.2.', '198.51.100.', '203.0.113.'];
+  const isReservedTestIP = allowedTestRanges.some(prefix => simulatedIP.startsWith(prefix)) &&
+    require('net').isIP(simulatedIP) === 4;
+
+  return isReservedTestIP ? simulatedIP : null;
 }
 
 function getClientIP(req) {
@@ -50,23 +73,18 @@ function getClientIP(req) {
     return 'unknown';
   }
 
-  if (isTrustProxyEnabled()) {
-    const forwardedFor = req.headers?.['x-forwarded-for'];
-    const realIP = req.headers?.['x-real-ip'];
-
-    if (forwardedFor) {
-      return normalizeIP(forwardedFor);
-    }
-
-    if (realIP) {
-      return normalizeIP(realIP);
-    }
+  // The simulator may supply documentation-only source addresses, but only
+  // to development-only test endpoints. Production and every other route
+  // always use Express's proxy-validated req.ip or the real socket address.
+  const simulatedIP = getSimulatorClientIP(req);
+  if (simulatedIP) {
+    return simulatedIP;
   }
 
   return normalizeIP(
     req.ip ||
-    req.connection?.remoteAddress ||
     req.socket?.remoteAddress ||
+    req.connection?.remoteAddress ||
     req.connection?.socket?.remoteAddress
   );
 }
@@ -122,7 +140,7 @@ async function loadBlockedIPs() {
       `Loaded ${blockedIPCache.size} blocked IPs and ${whitelistedIPCache.size} whitelisted IPs into cache`
     );
   } catch (error) {
-    console.error('Error loading IP caches:', error.message);
+    logSafeError('Error loading IP caches', error);
   }
 }
 
@@ -159,6 +177,7 @@ async function checkBlockedIP(req, res, next) {
 
 async function blockIP(ip, reason = 'Suspicious activity detected') {
   const normalizedIP = normalizeIP(ip);
+  const safeReason = cleanText(reason, 500, 'Suspicious activity detected');
 
   if (!normalizedIP || normalizedIP === 'unknown') {
     console.log('Attempted to block an unknown IP. Skipping.');
@@ -177,12 +196,12 @@ async function blockIP(ip, reason = 'Suspicious activity detected') {
       blockedIP.isBlocked = true;
       blockedIP.blockCount = Number(blockedIP.blockCount || 0) + 1;
       blockedIP.lastBlockedAt = new Date().toISOString();
-      blockedIP.reason = reason;
+      blockedIP.reason = safeReason;
       await blockedIP.save();
     } else {
       blockedIP = new BlockedIP({
         ip: normalizedIP,
-        reason,
+        reason: safeReason,
         isBlocked: true,
         blockCount: 1
       });
@@ -192,10 +211,10 @@ async function blockIP(ip, reason = 'Suspicious activity detected') {
 
     blockedIPCache.add(normalizedIP);
 
-    console.log(`IP blocked: ${normalizedIP} - Reason: ${reason}`);
+    console.log(`IP blocked: ${normalizedIP} - Reason: ${safeReason}`);
     return blockedIP;
   } catch (error) {
-    console.error('Error blocking IP:', error.message);
+    logSafeError('Error blocking IP', error);
     throw error;
   }
 }
@@ -222,13 +241,14 @@ async function unblockIP(ip) {
     console.log(`IP unblocked: ${normalizedIP}`);
     return result;
   } catch (error) {
-    console.error('Error unblocking IP:', error.message);
+    logSafeError('Error unblocking IP', error);
     throw error;
   }
 }
 
 async function whitelistIP(ip, reason = 'Trusted IP') {
   const normalizedIP = normalizeIP(ip);
+  const safeReason = cleanText(reason, 500, 'Trusted IP');
 
   if (!normalizedIP || normalizedIP === 'unknown') {
     throw new Error('Invalid IP address');
@@ -238,12 +258,12 @@ async function whitelistIP(ip, reason = 'Trusted IP') {
     let whitelistedIP = await WhitelistedIP.findOne({ ip: normalizedIP });
 
     if (whitelistedIP) {
-      whitelistedIP.reason = reason || whitelistedIP.reason;
+      whitelistedIP.reason = safeReason || whitelistedIP.reason;
       await whitelistedIP.save();
     } else {
       whitelistedIP = new WhitelistedIP({
         ip: normalizedIP,
-        reason
+        reason: safeReason
       });
 
       await whitelistedIP.save();
@@ -251,10 +271,10 @@ async function whitelistIP(ip, reason = 'Trusted IP') {
 
     whitelistedIPCache.add(normalizedIP);
 
-    console.log(`IP whitelisted: ${normalizedIP} - Reason: ${reason}`);
+    console.log(`IP whitelisted: ${normalizedIP} - Reason: ${safeReason}`);
     return whitelistedIP;
   } catch (error) {
-    console.error('Error whitelisting IP:', error.message);
+    logSafeError('Error whitelisting IP', error);
     throw error;
   }
 }
@@ -278,7 +298,7 @@ async function unwhitelistIP(ip) {
     console.log(`IP removed from whitelist: ${normalizedIP}`);
     return result;
   } catch (error) {
-    console.error('Error removing IP from whitelist:', error.message);
+    logSafeError('Error removing IP from whitelist', error);
     throw error;
   }
 }
@@ -301,5 +321,6 @@ module.exports = {
   loadBlockedIPs,
   normalizeIP,
   getClientIP,
+  getSimulatorClientIP,
   getIPCacheSnapshot
 };

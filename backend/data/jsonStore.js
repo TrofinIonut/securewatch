@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeJsonAtomicallySync } = require('../services/atomicJsonFile');
+const { logSafeError } = require('../security/safeError');
 
 const DATA_FILE = path.join(__dirname, '..', 'securewatch-data.json');
 const SAVE_INTERVAL_MS = Number(process.env.JSON_STORE_SAVE_INTERVAL_MS || 5000);
@@ -235,7 +237,10 @@ function ensureDirectoryExists() {
   const directory = path.dirname(DATA_FILE);
 
   if (!fs.existsSync(directory)) {
-    fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(directory, {
+      recursive: true,
+      mode: process.platform === 'win32' ? undefined : 0o700
+    });
   }
 }
 
@@ -250,7 +255,7 @@ function backupCorruptedFile() {
     fs.copyFileSync(DATA_FILE, backupPath);
     console.error(`Corrupted data file backed up to: ${backupPath}`);
   } catch (error) {
-    console.error('Failed to back up corrupted data file:', error.message);
+    logSafeError('Failed to back up corrupted data file', error);
   }
 }
 
@@ -308,7 +313,7 @@ function load() {
       console.log('Loaded existing data file.');
     }
   } catch (error) {
-    console.error('Data file corrupted or unreadable, resetting to defaults:', error.message);
+    logSafeError('Data file corrupted or unreadable, resetting to defaults', error);
     backupCorruptedFile();
     data = null;
   }
@@ -340,13 +345,11 @@ function save(force = false) {
     data.metadata = data.metadata || {};
     data.metadata.updatedAt = new Date().toISOString();
 
-    const tempFile = `${DATA_FILE}.tmp`;
-    fs.writeFileSync(tempFile, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tempFile, DATA_FILE);
+    writeJsonAtomicallySync(DATA_FILE, data);
 
     dirty = false;
   } catch (error) {
-    console.error('Failed to write data file:', error.message);
+    logSafeError('Failed to write data file', error);
   }
 }
 

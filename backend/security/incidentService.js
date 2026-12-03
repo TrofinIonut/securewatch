@@ -9,6 +9,14 @@ const { sendAlert } = require('../middleware/alertService');
 const { preview } = require('./normalizer');
 const { flattenEvidence } = require('./ruleEngine');
 const { severityRank } = require('./attackRules');
+const {
+  isSensitiveKey,
+  redactSensitiveText,
+  redactSensitiveValue,
+  redactUrl,
+  redactEvidence,
+  redactMatchedRules
+} = require('./redaction');
 
 function safeArray(value) {
   return Array.isArray(value) ? value : [];
@@ -135,9 +143,13 @@ function buildMatchedRuleView(ruleMatches = []) {
       description: match.description,
       evidenceCount: evidence.length,
       matchedLocations: locations,
-      matchedVariants: variants,
-      matchedPreviews: previews,
-      explanation: match.explanation || {
+      matchedVariants: locations.some(isSensitiveKey)
+        ? ['[REDACTED]']
+        : variants.map(redactSensitiveText),
+      matchedPreviews: locations.some(isSensitiveKey)
+        ? ['[REDACTED]']
+        : previews.map(redactSensitiveText),
+      explanation: redactSensitiveValue(match.explanation || {
         ruleId: match.id,
         attackType: match.attackType,
         category: match.category,
@@ -148,7 +160,7 @@ function buildMatchedRuleView(ruleMatches = []) {
         matchedLocations: locations,
         matchedVariants: variants,
         summary: `${match.attackType} matched ${evidence.length} evidence item(s).`
-      }
+      })
     };
   });
 }
@@ -169,7 +181,7 @@ function buildBehaviorFindingView(behaviorFindings = []) {
       score: finding.score,
       description: finding.description,
       evidenceCount: evidenceItems.length,
-      evidence: evidenceItems,
+      evidence: redactEvidence(evidenceItems),
       explanation: `${finding.attackType} was identified by behavioral analysis.`
     };
   });
@@ -290,7 +302,7 @@ function buildAttackSignature(req, detectionSummary, artifacts) {
     safeArray(detectionSummary.attackTypes).sort().join('|'),
     safeArray(detectionSummary.categories).sort().join('|'),
     safeText(detectionSummary.primaryAttackType || ''),
-    safeText(artifacts.normalizedPreview || '').slice(0, 500)
+    redactSensitiveText(safeText(artifacts.normalizedPreview || '')).slice(0, 500)
   ];
 
   return crypto
@@ -334,7 +346,7 @@ async function updateSignatureRecord({
       autoBlock: Boolean(autoBlockCandidate),
       firstSeen: now,
       lastSeen: now,
-      payloadSummary: preview(payloadSummary || '', 260),
+      payloadSummary: preview(redactSensitiveText(payloadSummary || ''), 260),
       matchedRules: matchedRuleIds,
       lastScore: Number(score || 0),
       confidence: getConfidenceFromSeverity(severity),
@@ -350,7 +362,7 @@ async function updateSignatureRecord({
   existing.severity = getHighestSeverity([existing.severity, severity]);
   existing.count = Number(existing.count || 0) + 1;
   existing.lastSeen = now;
-  existing.payloadSummary = preview(payloadSummary || existing.payloadSummary || '', 260);
+  existing.payloadSummary = preview(redactSensitiveText(payloadSummary || existing.payloadSummary || ''), 260);
   existing.matchedRules = uniqueValues([
     ...safeArray(existing.matchedRules),
     ...matchedRuleIds
@@ -377,28 +389,31 @@ function toPublicAttackLog(attackLog) {
     attackType: attackLog.attackType,
     endpoint: attackLog.endpoint,
     method: attackLog.method,
-    userAgent: attackLog.userAgent,
-    payload: attackLog.payload,
+    userAgent: redactSensitiveText(attackLog.userAgent || ''),
+    payload: {
+      ...redactSensitiveValue(attackLog.payload || {}),
+      url: redactUrl(attackLog.payload?.url || '')
+    },
     severity: attackLog.severity,
     signature: attackLog.signature,
     score: attackLog.score,
     feedback: attackLog.feedback,
-    feedbackReason: attackLog.feedbackReason,
+    feedbackReason: redactSensitiveText(attackLog.feedbackReason || ''),
     feedbackAt: attackLog.feedbackAt,
     blocked: attackLog.blocked,
     actionTaken: attackLog.actionTaken,
     detectionSources: attackLog.detectionSources,
     attackTypes: attackLog.attackTypes,
     categories: attackLog.categories,
-    matchedRules: attackLog.matchedRules,
-    behaviorFindings: attackLog.behaviorFindings,
-    evidence: attackLog.evidence,
-    riskReasons: attackLog.riskReasons,
+    matchedRules: redactMatchedRules(attackLog.matchedRules),
+    behaviorFindings: redactSensitiveValue(attackLog.behaviorFindings || []),
+    evidence: redactEvidence(attackLog.evidence),
+    riskReasons: (attackLog.riskReasons || []).map(redactSensitiveText),
     mlProbability: attackLog.mlProbability,
     mlFeatures: attackLog.mlFeatures,
     recommendation: attackLog.recommendation,
-    explanation: attackLog.explanation,
-    notes: attackLog.notes,
+    explanation: redactSensitiveValue(attackLog.explanation || {}),
+    notes: redactSensitiveText(attackLog.notes || ''),
     timestamp: attackLog.timestamp
   };
 }
@@ -452,10 +467,10 @@ async function createIncident({
   signatureHash
 }) {
   const userAgent = req.get('user-agent') || 'Unknown';
-  const evidence = flattenEvidence(ruleMatches, behaviorFindings);
+  const evidence = redactEvidence(flattenEvidence(ruleMatches, behaviorFindings));
   const attackType = detectionSummary.primaryAttackType || 'Suspicious Request';
 
-  const matchedRules = buildMatchedRuleView(ruleMatches);
+  const matchedRules = redactMatchedRules(buildMatchedRuleView(ruleMatches));
   const behaviorFindingView = buildBehaviorFindingView(behaviorFindings);
   const riskReasons = getRiskReasons(risk, policy, detectionSummary);
 
@@ -486,14 +501,14 @@ async function createIncident({
     attackType,
     endpoint: req.path,
     method: req.method,
-    userAgent,
+    userAgent: redactSensitiveText(userAgent),
     payload: {
-      url: artifacts.url,
-      query: req.query || {},
-      body: req.body || {},
-      headers: artifacts.safeHeaders,
-      rawPreview: artifacts.rawPreview,
-      normalizedPreview: artifacts.normalizedPreview
+      url: redactUrl(artifacts.url),
+      query: redactSensitiveValue(req.query || {}),
+      body: redactSensitiveValue(req.body || {}),
+      headers: redactSensitiveValue(artifacts.safeHeaders || {}),
+      rawPreview: redactSensitiveText(artifacts.rawPreview || ''),
+      normalizedPreview: redactSensitiveText(artifacts.normalizedPreview || '')
     },
     severity: risk.severity,
     signature: signatureHash,
@@ -508,11 +523,11 @@ async function createIncident({
     matchedRules,
     behaviorFindings: behaviorFindingView,
     evidence,
-    riskReasons,
+    riskReasons: riskReasons.map(redactSensitiveText),
     mlProbability: Number(mlResult?.probability || 0),
     mlFeatures: mlResult?.features || {},
     recommendation: getRecommendation(policy, risk, attackType),
-    explanation
+    explanation: redactSensitiveValue(explanation)
   });
 
   await attackLog.save();

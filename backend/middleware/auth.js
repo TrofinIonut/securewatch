@@ -1,4 +1,4 @@
-const jwt = require('jsonwebtoken');
+'use strict';
 
 const ROLE_LEVELS = {
   viewer: 1,
@@ -6,9 +6,7 @@ const ROLE_LEVELS = {
   admin: 3
 };
 
-const AUTH_SECRET =
-  process.env.SECUREWATCH_AUTH_SECRET ||
-  'securewatch-development-secret-change-this';
+const { verifySessionToken } = require('../services/authSession');
 
 function normalizeRole(role) {
   const normalized = String(role || 'viewer').toLowerCase();
@@ -38,15 +36,10 @@ function getRoleLevel(role) {
   return ROLE_LEVELS[normalizeRole(role)] || ROLE_LEVELS.viewer;
 }
 
-function attachUserFromToken(req, decoded) {
-  req.user = {
-    username: decoded.username,
-    name: decoded.name || decoded.username,
-    role: normalizeRole(decoded.role)
-  };
-
-  req.authUser = req.user;
-  req.userRole = req.user.role;
+function attachCurrentUser(req, user) {
+  req.user = user;
+  req.authUser = user;
+  req.userRole = user.role;
 }
 
 function requireAuth(req, res, next) {
@@ -61,29 +54,19 @@ function requireAuth(req, res, next) {
     });
   }
 
-  try {
-    const decoded = jwt.verify(token, AUTH_SECRET);
+  const user = verifySessionToken(token);
 
-    if (!decoded || !decoded.username) {
-      return res.status(401).json({
-        success: false,
-        error: 'Invalid token',
-        message: 'Your session is invalid. Please log in again.',
-        requestId: req.id || null
-      });
-    }
-
-    attachUserFromToken(req, decoded);
-
-    return next();
-  } catch (error) {
+  if (!user) {
     return res.status(401).json({
       success: false,
       error: 'Invalid token',
-      message: 'Your session is invalid or expired. Please log in again.',
+      message: 'Your session is invalid, revoked, or expired. Please log in again.',
       requestId: req.id || null
     });
   }
+
+  attachCurrentUser(req, user);
+  return next();
 }
 
 function requireRole(requiredRole) {
@@ -110,18 +93,11 @@ function requireRole(requiredRole) {
 function optionalAuth(req, res, next) {
   const token = getBearerToken(req);
 
-  if (!token) {
-    return next();
-  }
-
-  try {
-    const decoded = jwt.verify(token, AUTH_SECRET);
-
-    if (decoded?.username) {
-      attachUserFromToken(req, decoded);
+  if (token) {
+    const user = verifySessionToken(token);
+    if (user) {
+      attachCurrentUser(req, user);
     }
-  } catch (error) {
-    // Optional auth should not block the request.
   }
 
   return next();

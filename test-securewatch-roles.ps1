@@ -1,7 +1,84 @@
 ﻿$ErrorActionPreference = "Stop"
 
-$BaseUrl = "http://localhost:5000"
+# WARNING: This test creates or updates the two dedicated test accounts configured below.
+# Those accounts remain in the local application after the test, with their configured test passwords.
+# Use usernames reserved only for testing; do not point this script at production.
+
+$BaseUrl = if ([string]::IsNullOrWhiteSpace($env:SECUREWATCH_BACKEND_URL)) {
+    "http://localhost:5000"
+} else {
+    ($env:SECUREWATCH_BACKEND_URL).TrimEnd([char]'/')
+}
+. (Join-Path $PSScriptRoot "scripts/TestEnvironment.ps1")
+$AdminUsername = Get-SecureWatchConfigValue -Name "SECUREWATCH_ADMIN_USERNAME" -DefaultValue ""
+$AdminPassword = Get-SecureWatchConfigValue -Name "SECUREWATCH_ADMIN_PASSWORD" -DefaultValue ""
+$AnalystTestUsername = Get-SecureWatchConfigValue -Name "SECUREWATCH_TEST_ANALYST_USERNAME" -DefaultValue ""
+$AnalystTestPassword = Get-SecureWatchConfigValue -Name "SECUREWATCH_TEST_ANALYST_PASSWORD" -DefaultValue ""
+$ViewerTestUsername = Get-SecureWatchConfigValue -Name "SECUREWATCH_TEST_VIEWER_USERNAME" -DefaultValue ""
+$ViewerTestPassword = Get-SecureWatchConfigValue -Name "SECUREWATCH_TEST_VIEWER_PASSWORD" -DefaultValue ""
+$NodeEnvironment = Get-SecureWatchConfigValue -Name "NODE_ENV" -DefaultValue "development"
+if ($NodeEnvironment -ieq "production") {
+    throw "Role integration tests are disabled when NODE_ENV=production. Use a dedicated local development environment."
+}
+$requiredConfig = @{
+    SECUREWATCH_ADMIN_USERNAME = $AdminUsername
+    SECUREWATCH_ADMIN_PASSWORD = $AdminPassword
+    SECUREWATCH_TEST_ANALYST_USERNAME = $AnalystTestUsername
+    SECUREWATCH_TEST_ANALYST_PASSWORD = $AnalystTestPassword
+    SECUREWATCH_TEST_VIEWER_USERNAME = $ViewerTestUsername
+    SECUREWATCH_TEST_VIEWER_PASSWORD = $ViewerTestPassword
+}
+$missingConfig = @($requiredConfig.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
+if ($missingConfig.Count -gt 0) {
+    throw "Missing required local test configuration: $($missingConfig -join ", "). Set these in backend/.env or the process environment. No default credentials are used."
+}
+$usernamePattern = '^[A-Za-z0-9._-]{3,64}$'
+foreach ($entry in @(
+    @{ Name = "SECUREWATCH_TEST_ANALYST_USERNAME"; Value = $AnalystTestUsername },
+    @{ Name = "SECUREWATCH_TEST_VIEWER_USERNAME"; Value = $ViewerTestUsername }
+)) {
+    if ($entry.Value -notmatch $usernamePattern) {
+        throw "$($entry.Name) must be 3-64 characters and contain only letters, numbers, dots, underscores, or hyphens."
+    }
+}
+if ($AnalystTestUsername -eq $AdminUsername -or $ViewerTestUsername -eq $AdminUsername -or $AnalystTestUsername -eq $ViewerTestUsername) {
+    throw "The administrator username and the two dedicated test usernames must all be different."
+}
+if ($AnalystTestPassword.Length -lt 12 -or $ViewerTestPassword.Length -lt 12) {
+    throw "The dedicated analyst and viewer test passwords must each be at least 12 characters."
+}
+if ($AnalystTestPassword -eq $AdminPassword -or $ViewerTestPassword -eq $AdminPassword -or $AnalystTestPassword -eq $ViewerTestPassword) {
+    throw "The administrator password and the two dedicated test passwords must all be different."
+}
 $Results = @()
+
+function Assert-LocalServiceUrl {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [string]$Url
+    )
+
+    try {
+        $parsedUrl = [System.Uri]$Url
+    } catch {
+        throw "$Name must be a valid absolute URL on localhost."
+    }
+
+    $allowedHosts = @("localhost", "127.0.0.1", "::1", "[::1]")
+    if (($parsedUrl.Scheme -ne "http" -and $parsedUrl.Scheme -ne "https") -or
+        $allowedHosts -notcontains $parsedUrl.Host -or
+        -not [string]::IsNullOrEmpty($parsedUrl.UserInfo) -or
+        -not [string]::IsNullOrEmpty($parsedUrl.Query) -or
+        -not [string]::IsNullOrEmpty($parsedUrl.Fragment) -or
+        ($parsedUrl.AbsolutePath -ne "/")) {
+        throw "$Name must use http(s)://localhost, 127.0.0.1, or [::1], with no credentials or extra URL path. Remote targets are blocked because this script performs security tests and may create or modify test data."
+    }
+}
+
+Assert-LocalServiceUrl -Name "Backend URL" -Url $BaseUrl
+
 
 function Add-Result {
     param(
@@ -172,7 +249,7 @@ Write-Host "SecureWatch role permission test"
 Write-Host "============================================================"
 Write-Host ""
 
-$adminLogin = Login -Username "admin" -Password "admin123"
+$adminLogin = Login -Username $AdminUsername -Password $AdminPassword
 Add-Result "Admin login" ($adminLogin.StatusCode -eq 200 -and [bool]$adminLogin.Token) "status=$($adminLogin.StatusCode)"
 
 if (-not $adminLogin.Token) {
@@ -183,11 +260,11 @@ $adminHeaders = @{
     Authorization = "Bearer $($adminLogin.Token)"
 }
 
-Upsert-TestUser -AdminHeaders $adminHeaders -Username "analyst_test" -Name "Analyst Test" -Role "analyst" -Password "Analyst123!"
-Upsert-TestUser -AdminHeaders $adminHeaders -Username "viewer_test" -Name "Viewer Test" -Role "viewer" -Password "Viewer123!"
+Upsert-TestUser -AdminHeaders $adminHeaders -Username $AnalystTestUsername -Name "Analyst Test" -Role "analyst" -Password $AnalystTestPassword
+Upsert-TestUser -AdminHeaders $adminHeaders -Username $ViewerTestUsername -Name "Viewer Test" -Role "viewer" -Password $ViewerTestPassword
 
-$analystLogin = Login -Username "analyst_test" -Password "Analyst123!"
-$viewerLogin = Login -Username "viewer_test" -Password "Viewer123!"
+$analystLogin = Login -Username $AnalystTestUsername -Password $AnalystTestPassword
+$viewerLogin = Login -Username $ViewerTestUsername -Password $ViewerTestPassword
 
 Add-Result "Analyst login" ($analystLogin.StatusCode -eq 200 -and [bool]$analystLogin.Token) "status=$($analystLogin.StatusCode), role=$($analystLogin.User.role)"
 Add-Result "Viewer login" ($viewerLogin.StatusCode -eq 200 -and [bool]$viewerLogin.Token) "status=$($viewerLogin.StatusCode), role=$($viewerLogin.User.role)"
@@ -225,6 +302,52 @@ Expect-Status "Viewer can read security logs" "GET" "/api/security/logs" @(200) 
 Expect-Status "Viewer can read security stats" "GET" "/api/security/stats" @(200) -Headers $viewerHeaders | Out-Null
 Expect-Status "Viewer can read blocked IPs" "GET" "/api/security/blocked-ips" @(200) -Headers $viewerHeaders | Out-Null
 
+# A role change must invalidate the user's already-issued JWT immediately.
+$demotion = Invoke-TestRequest -Method "PUT" -Url "$BaseUrl/api/users/$AnalystTestUsername" -Headers $adminHeaders -Body @{
+    name = "Analyst Test"
+    role = "viewer"
+    isActive = $true
+}
+Add-Result "Admin can demote an analyst" ($demotion.StatusCode -eq 200) "status=$($demotion.StatusCode)"
+Expect-Status "Demotion revokes the existing analyst token" "GET" "/api/workflow/statuses" @(401) -Headers $analystHeaders | Out-Null
+
+$demotedLogin = Login -Username $AnalystTestUsername -Password $AnalystTestPassword
+Add-Result "Demoted account receives viewer role" ($demotedLogin.StatusCode -eq 200 -and $demotedLogin.User.role -eq "viewer") "status=$($demotedLogin.StatusCode), role=$($demotedLogin.User.role)"
+$demotedHeaders = @{ Authorization = "Bearer $($demotedLogin.Token)" }
+Expect-Status "Demoted account cannot access analyst workflow" "GET" "/api/workflow/statuses" @(403) -Headers $demotedHeaders | Out-Null
+
+$promotion = Invoke-TestRequest -Method "PUT" -Url "$BaseUrl/api/users/$AnalystTestUsername" -Headers $adminHeaders -Body @{
+    name = "Analyst Test"
+    role = "analyst"
+    isActive = $true
+}
+Add-Result "Admin can restore analyst role" ($promotion.StatusCode -eq 200) "status=$($promotion.StatusCode)"
+Expect-Status "Promotion revokes the old viewer token" "GET" "/api/workflow/statuses" @(401) -Headers $demotedHeaders | Out-Null
+
+$restoredAnalystLogin = Login -Username $AnalystTestUsername -Password $AnalystTestPassword
+Add-Result "Restored analyst can log in" ($restoredAnalystLogin.StatusCode -eq 200 -and $restoredAnalystLogin.User.role -eq "analyst") "status=$($restoredAnalystLogin.StatusCode), role=$($restoredAnalystLogin.User.role)"
+$restoredAnalystHeaders = @{ Authorization = "Bearer $($restoredAnalystLogin.Token)" }
+Expect-Status "Restored analyst can access analyst workflow" "GET" "/api/workflow/statuses" @(200) -Headers $restoredAnalystHeaders | Out-Null
+
+# A password reset must also invalidate every existing session for that user.
+$resetPassword = ([Guid]::NewGuid().ToString("N") + "!A9")
+$passwordReset = Invoke-TestRequest -Method "POST" -Url "$BaseUrl/api/users/$AnalystTestUsername/reset-password" -Headers $adminHeaders -Body @{
+    newPassword = $resetPassword
+}
+Add-Result "Admin can reset an analyst password" ($passwordReset.StatusCode -eq 200) "status=$($passwordReset.StatusCode)"
+Expect-Status "Password reset revokes the existing analyst token" "GET" "/api/workflow/statuses" @(401) -Headers $restoredAnalystHeaders | Out-Null
+
+$resetLogin = Login -Username $AnalystTestUsername -Password $resetPassword
+Add-Result "New password is accepted" ($resetLogin.StatusCode -eq 200 -and $resetLogin.User.role -eq "analyst") "status=$($resetLogin.StatusCode)"
+$resetHeaders = @{ Authorization = "Bearer $($resetLogin.Token)" }
+Expect-Status "New password session can access analyst workflow" "GET" "/api/workflow/statuses" @(200) -Headers $resetHeaders | Out-Null
+
+$restorePassword = Invoke-TestRequest -Method "POST" -Url "$BaseUrl/api/users/$AnalystTestUsername/reset-password" -Headers $adminHeaders -Body @{
+    newPassword = $AnalystTestPassword
+}
+Add-Result "Test analyst password restored" ($restorePassword.StatusCode -eq 200) "status=$($restorePassword.StatusCode)"
+Expect-Status "Restoring the password revokes the temporary session" "GET" "/api/workflow/statuses" @(401) -Headers $resetHeaders | Out-Null
+
 Write-Host ""
 Write-Host "============================================================"
 Write-Host "ROLE TEST SUMMARY"
@@ -232,7 +355,7 @@ Write-Host "============================================================"
 
 $Results | Format-Table -AutoSize
 
-$reportPath = "C:\Users\Ionut\Desktop\securewatch\securewatch-role-test-report.txt"
+$reportPath = Join-Path $PSScriptRoot "securewatch-role-test-report.txt"
 $Results | Format-Table -AutoSize | Out-String | Set-Content -Path $reportPath -Encoding UTF8
 
 Write-Host ""

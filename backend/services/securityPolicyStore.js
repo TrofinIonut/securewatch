@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const { writeJsonAtomically } = require('./atomicJsonFile');
+const { logSafeError } = require('../security/safeError');
 
 const POLICY_FILE = path.join(__dirname, '..', 'security-policy.json');
 
@@ -132,7 +134,7 @@ function loadPolicySync() {
     cachedPolicy = sanitizePolicy(JSON.parse(raw));
     return cachedPolicy;
   } catch (error) {
-    console.error('Failed to load security policy. Using defaults:', error.message);
+    logSafeError('Failed to load security policy. Using defaults', error);
     cachedPolicy = defaultPolicy();
     return cachedPolicy;
   }
@@ -163,11 +165,7 @@ async function savePolicy(nextPolicy, user = null) {
     updatedBy: user?.username || user?.name || 'system'
   });
 
-  await fs.promises.writeFile(
-    POLICY_FILE,
-    JSON.stringify(sanitized, null, 2),
-    'utf8'
-  );
+  await writeJsonAtomically(POLICY_FILE, sanitized);
 
   cachedPolicy = sanitized;
 
@@ -181,11 +179,7 @@ async function resetPolicy(user = null) {
     updatedBy: user?.username || user?.name || 'system'
   };
 
-  await fs.promises.writeFile(
-    POLICY_FILE,
-    JSON.stringify(reset, null, 2),
-    'utf8'
-  );
+  await writeJsonAtomically(POLICY_FILE, reset);
 
   cachedPolicy = reset;
 

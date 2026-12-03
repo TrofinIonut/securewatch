@@ -1,4 +1,12 @@
-﻿require('dotenv').config();
+require('dotenv').config();
+
+const {
+  shouldEnableTestRoutes,
+  getInspectionFailureMode,
+  validateProductionConfig
+} = require('./config/securityConfig');
+
+validateProductionConfig(process.env);
 
 const fs = require('fs');
 const path = require('path');
@@ -33,53 +41,38 @@ const testRoutes = require('./routes/test');
 const siteRoutes = require('./routes/site');
 
 const { requireAuth, requireRole } = require('./middleware/auth');
+const { verifySessionToken } = require('./services/authSession');
+const { canAccessRealtimeEvents } = require('./security/sessionGuard');
+const { requestSizePreflight, requestSizeGuard, getRequestLimits } = require('./middleware/requestSizeGuard');
+const { startRetentionCleanup } = require('./services/retentionService');
+const { redactUrl } = require('./security/redaction');
+const { logSafeError, getSafeHttpError } = require('./security/safeError');
+const { parseTrustProxySetting } = require('./security/proxyTrust');
 
 const app = express();
 
 const PORT = Number(process.env.PORT || 5000);
 const NODE_ENV = process.env.NODE_ENV || 'development';
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'http://localhost:3000';
+const FRONTEND_ORIGIN = NODE_ENV === 'production'
+  ? process.env.FRONTEND_ORIGIN_PRODUCTION || process.env.FRONTEND_ORIGIN || `http://localhost:${PORT}`
+  : process.env.FRONTEND_ORIGIN || 'http://localhost:3000';
 const FRONTEND_BUILD_DIR = path.join(__dirname, '..', 'frontend', 'build');
 const FRONTEND_INDEX_FILE = path.join(FRONTEND_BUILD_DIR, 'index.html');
-
-function parseTrustProxy(value) {
-  if (value === undefined || value === null || value === '') {
-    return false;
-  }
-
-  if (value === 'true') {
-    return 1;
-  }
-
-  if (value === 'false') {
-    return false;
-  }
-
-  const numberValue = Number(value);
-
-  if (!Number.isNaN(numberValue)) {
-    return numberValue;
-  }
-
-  return false;
-}
+const TEST_ROUTES_ENABLED = shouldEnableTestRoutes(process.env);
 
 function frontendBuildAvailable() {
   return fs.existsSync(FRONTEND_INDEX_FILE);
 }
 
-function isDefaultAdminConfig() {
-  const username = process.env.SECUREWATCH_ADMIN_USERNAME || 'admin';
-  const password = process.env.SECUREWATCH_ADMIN_PASSWORD || 'admin123';
-
-  return username === 'admin' && password === 'admin123';
-}
 
 app.disable('x-powered-by');
-app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+app.set('trust proxy', parseTrustProxySetting(process.env.TRUST_PROXY));
 
 function requestContext(req, res, next) {
-  req.id = req.get('X-Request-ID') || uuidv4();
+  const suppliedRequestId = req.get('X-Request-ID') || '';
+  req.id = /^[A-Za-z0-9._:-]{1,128}$/.test(suppliedRequestId)
+    ? suppliedRequestId
+    : uuidv4();
   req.startTime = Date.now();
 
   res.setHeader('X-Request-ID', req.id);
@@ -99,7 +92,7 @@ function requestContext(req, res, next) {
     const duration = Date.now() - req.startTime;
 
     console.log(
-      `${req.method} ${req.originalUrl} ${res.statusCode} ${duration}ms requestId=${req.id}`
+      `${req.method} ${redactUrl(req.originalUrl)} ${res.statusCode} ${duration}ms requestId=${req.id}`
     );
   });
 
@@ -156,19 +149,28 @@ app.use(cors({
   ]
 }));
 
-app.use(express.json({
-  limit: process.env.JSON_BODY_LIMIT || '1mb'
-}));
+// Reject obviously oversized requests before parsing them into memory.
+app.use(requestSizePreflight);
+
+const maxRequestBodyBytes = getRequestLimits(process.env).maxBodyBytes;
+
+// Parsers and the later post-parse guard share one hard ceiling so chunked
+// requests cannot force the parsers to buffer a much larger body first.
+app.use(express.json({ limit: maxRequestBodyBytes }));
 
 app.use(express.urlencoded({
   extended: true,
-  limit: process.env.URLENCODED_BODY_LIMIT || '1mb'
+  limit: maxRequestBodyBytes
 }));
 
 app.use(express.text({
   type: ['application/xml', 'text/xml', 'text/plain'],
-  limit: process.env.TEXT_BODY_LIMIT || '1mb'
+  limit: maxRequestBodyBytes
 }));
+
+// Also measure parsed bodies so chunked requests without Content-Length are
+// subject to the same inspection budget.
+app.use(requestSizeGuard);
 
 app.use(checkBlockedIP);
 
@@ -176,7 +178,9 @@ app.use(rateLimiter);
 
 app.use('/api/auth/login', rateLimiter.strictLimiter);
 app.use('/api/site/login', rateLimiter.strictLimiter);
-app.use('/api/test/login', rateLimiter.strictLimiter);
+if (TEST_ROUTES_ENABLED) {
+  app.use('/api/test/login', rateLimiter.strictLimiter);
+}
 app.use('/api/security/block-ip', rateLimiter.strictLimiter);
 app.use('/api/security/unblock-ip', rateLimiter.strictLimiter);
 app.use('/api/security/whitelist', rateLimiter.strictLimiter);
@@ -212,7 +216,7 @@ const HONEYPOT_PATHS = [
 
 function handleHoneypotTrap(req, res) {
   const requestId = req.id || null;
-  const trapPath = req.originalUrl || req.path || '';
+  const trapPath = redactUrl(req.originalUrl || req.path || '');
 
   res.setHeader('X-SecureWatch-Detected', 'true');
   res.setHeader('X-SecureWatch-Detection-Type', 'Honeypot Access');
@@ -245,8 +249,10 @@ app.get('/health', (req, res) => {
 app.use('/api/security', requireAuth, requireSecurityPermission, securityRoutes);
 app.use('/api/simulator', requireAuth, requireRole('analyst'), simulatorRoutes);
 
-app.use('/api/test', testRoutes);
-app.use('/api/site', siteRoutes);
+if (TEST_ROUTES_ENABLED) {
+  app.use('/api/test', testRoutes);
+  app.use('/api/site', siteRoutes);
+}
 
 if (NODE_ENV === 'production' && frontendBuildAvailable()) {
   app.use(express.static(FRONTEND_BUILD_DIR, {
@@ -277,12 +283,12 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-  console.error(`Unhandled error requestId=${req.id || 'unknown'}:`, err);
+  const safeError = getSafeHttpError(err);
+  logSafeError('Unhandled HTTP request error', err, req.id);
 
-  const production = NODE_ENV === 'production';
-
-  res.status(err.status || 500).json({
-    error: production ? 'Internal server error' : err.message,
+  return res.status(safeError.status).json({
+    error: safeError.error,
+    message: safeError.message,
     requestId: req.id || null
   });
 });
@@ -291,6 +297,7 @@ async function bootstrap() {
   try {
     await connectDB();
     await loadBlockedIPs();
+    startRetentionCleanup();
 
     const server = http.createServer(app);
 
@@ -303,8 +310,28 @@ async function bootstrap() {
 
     app.locals.io = io;
 
+    // Security event payloads contain incident metadata and evidence. Only
+    // authenticated analysts and administrators may subscribe to this feed.
+    io.use((socket, next) => {
+      const authToken = socket.handshake.auth?.token;
+      const authorization = socket.handshake.headers?.authorization || '';
+      const bearerToken = /^Bearer\s+/i.test(authorization)
+        ? authorization.replace(/^Bearer\s+/i, '').trim()
+        : null;
+      const user = verifySessionToken(authToken || bearerToken);
+
+      if (!canAccessRealtimeEvents(user)) {
+        return next(new Error('Unauthorized'));
+      }
+
+      socket.data.user = user;
+      return next();
+    });
+
     io.on('connection', (socket) => {
-      console.log(`Dashboard client connected socketId=${socket.id}`);
+      const username = socket.data.user.username;
+      socket.join(`user:${username}`);
+      console.log(`Authenticated dashboard client connected username=${username} socketId=${socket.id}`);
 
       socket.emit('system-status', {
         status: 'connected',
@@ -313,7 +340,7 @@ async function bootstrap() {
       });
 
       socket.on('disconnect', () => {
-        console.log(`Dashboard client disconnected socketId=${socket.id}`);
+        console.log(`Dashboard client disconnected username=${username} socketId=${socket.id}`);
       });
     });
 
@@ -323,7 +350,7 @@ async function bootstrap() {
         process.exit(1);
       }
 
-      console.error('Server error:', error);
+      logSafeError('HTTP server error', error);
       process.exit(1);
     });
 
@@ -336,7 +363,10 @@ async function bootstrap() {
       console.log(`Trust proxy: ${JSON.stringify(app.get('trust proxy'))}`);
       console.log(`Production frontend build: ${frontendBuildAvailable() ? 'available' : 'not found'}`);
       console.log(`Serving frontend build: ${NODE_ENV === 'production' && frontendBuildAvailable() ? 'yes' : 'no'}`);
-      console.log('Authentication: enabled');
+      console.log('Authentication: enabled (current-account and session-version checked per request)');
+      console.log('Socket.IO: authenticated analyst/admin sessions only');
+      console.log(`Request inspection failure mode: ${getInspectionFailureMode(process.env)}`);
+      console.log('Request inspection limits: ' + JSON.stringify(getRequestLimits(process.env)));
       console.log('User management: enabled');
       console.log('Role permissions: enabled');
       console.log('Security API permissions: enabled');
@@ -349,9 +379,8 @@ async function bootstrap() {
       console.log('Alert workflow: analyst/admin');
       console.log('Protected routes: /api/users, /api/policy, /api/integrations, /api/diagnostics, /api/workflow, /api/alert-workflow, /api/audit, /api/security, /api/simulator');
 
-      if (NODE_ENV === 'production' && isDefaultAdminConfig()) {
-        console.log('LOCAL SECURITY NOTICE: default local administrator credentials are active (admin/admin123). Set SECUREWATCH_ADMIN_PASSWORD before real deployment.');
-      }
+      console.log(`Test-only routes: ${TEST_ROUTES_ENABLED ? 'enabled (development only)' : 'disabled'}`);
+      console.log(`Demo protected-site routes: ${TEST_ROUTES_ENABLED ? 'enabled (development only)' : 'disabled'}`);
 
       if (NODE_ENV === 'production' && !frontendBuildAvailable()) {
         console.log('WARNING: frontend build not found. Run npm run build before npm run start:prod.');
@@ -379,7 +408,7 @@ async function bootstrap() {
     process.on('SIGINT', () => shutdown('SIGINT'));
     process.on('SIGTERM', () => shutdown('SIGTERM'));
   } catch (error) {
-    console.error('Failed to start SecureWatch backend:', error);
+    logSafeError('Failed to start SecureWatch backend', error);
     process.exit(1);
   }
 }

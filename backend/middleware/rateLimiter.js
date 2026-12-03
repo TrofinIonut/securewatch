@@ -4,12 +4,19 @@ const AttackLog = require('../models/AttackLog');
 const { sendAlert } = require('./alertService');
 const { isWhitelisted, getClientIP } = require('./ipBlocker');
 const { getPolicySync } = require('../services/securityPolicyStore');
+const { redactUrl, redactSensitiveText, redactSensitiveValue } = require('../security/redaction');
+const { logSafeError } = require('../security/safeError');
 
-const GLOBAL_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000);
-const GLOBAL_MAX_REQUESTS = Number(process.env.RATE_LIMIT_MAX || 100);
+function boundedInteger(value, fallback, min, max) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? Math.min(Math.max(parsed, min), max) : fallback;
+}
 
-const STRICT_WINDOW_MS = Number(process.env.STRICT_RATE_LIMIT_WINDOW_MS || 5 * 60 * 1000);
-const STRICT_MAX_REQUESTS = Number(process.env.STRICT_RATE_LIMIT_MAX || 10);
+const GLOBAL_WINDOW_MS = boundedInteger(process.env.RATE_LIMIT_WINDOW_MS, 15 * 60 * 1000, 30 * 1000, 24 * 60 * 60 * 1000);
+const GLOBAL_MAX_REQUESTS = boundedInteger(process.env.RATE_LIMIT_MAX, 100, 1, 10000);
+
+const STRICT_WINDOW_MS = boundedInteger(process.env.STRICT_RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, 60 * 1000, 60 * 60 * 1000);
+const STRICT_MAX_REQUESTS = boundedInteger(process.env.STRICT_RATE_LIMIT_MAX, 10, 1, 100);
 
 function getActivePolicy() {
   try {
@@ -38,10 +45,10 @@ function shouldSkipRateLimit(req) {
 
 function getSafeHeaders(req) {
   return {
-    'user-agent': req.get('user-agent') || '',
+    'user-agent': redactSensitiveText(req.get('user-agent') || ''),
     'content-type': req.get('content-type') || '',
     origin: req.get('origin') || '',
-    referer: req.get('referer') || req.get('referrer') || ''
+    referer: redactUrl(req.get('referer') || req.get('referrer') || '')
   };
 }
 
@@ -52,8 +59,11 @@ function toPublicAttackLog(attackLog) {
     attackType: attackLog.attackType,
     endpoint: attackLog.endpoint,
     method: attackLog.method,
-    userAgent: attackLog.userAgent,
-    payload: attackLog.payload,
+    userAgent: redactSensitiveText(attackLog.userAgent || ''),
+    payload: {
+      ...redactSensitiveValue(attackLog.payload || {}),
+      url: redactUrl(attackLog.payload?.url || '')
+    },
     severity: attackLog.severity,
     signature: attackLog.signature,
     score: attackLog.score,
@@ -74,9 +84,9 @@ async function logRateLimitAbuse(req, severity) {
     attackType: 'Rate Limit Abuse',
     endpoint: req.path,
     method: req.method,
-    userAgent: req.get('user-agent') || 'Unknown',
+    userAgent: redactSensitiveText(req.get('user-agent') || 'Unknown'),
     payload: {
-      url: req.originalUrl,
+      url: redactUrl(req.originalUrl),
       headers: getSafeHeaders(req),
       reason: 'Too many requests in a configured time window',
       policy: {
@@ -98,7 +108,7 @@ async function logRateLimitAbuse(req, severity) {
         severity,
         description: 'The source exceeded the configured request rate limit.',
         location: req.path,
-        value: `${req.method} ${req.originalUrl}`
+        value: `${req.method} ${redactUrl(req.originalUrl)}`
       }
     ],
     riskReasons: [
@@ -140,7 +150,7 @@ async function rateLimitHandler(req, res, severity) {
   try {
     await logRateLimitAbuse(req, severity);
   } catch (error) {
-    console.error('Error logging rate limit abuse:', error.message);
+    logSafeError('Error logging rate limit abuse', error, req.id);
   }
 
   res.setHeader('X-SecureWatch-Detected', 'true');

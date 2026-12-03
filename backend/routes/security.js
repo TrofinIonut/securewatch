@@ -21,6 +21,7 @@ const {
 
 const { createCsrfToken } = require('../middleware/csrfProtection');
 const { sendAlert } = require('../middleware/alertService');
+const { redactSensitiveText, redactSensitiveValue, redactUrl, redactEvidence, redactMatchedRules } = require('../security/redaction');
 
 const {
   getDataSnapshot,
@@ -559,13 +560,16 @@ function publicLog(log) {
     attackType: log.attackType,
     endpoint: log.endpoint,
     method: log.method,
-    userAgent: log.userAgent,
-    payload: log.payload,
+    userAgent: redactSensitiveText(log.userAgent || ''),
+    payload: {
+      ...redactSensitiveValue(log.payload || {}),
+      url: redactUrl(log.payload?.url || '')
+    },
     severity: log.severity,
     signature: log.signature,
     score: log.score,
     feedback: log.feedback,
-    feedbackReason: log.feedbackReason,
+    feedbackReason: redactSensitiveText(log.feedbackReason || ''),
     feedbackAt: log.feedbackAt,
     blocked: log.blocked,
     actionTaken: log.actionTaken,
@@ -573,14 +577,14 @@ function publicLog(log) {
     detectionSources: log.detectionSources,
     attackTypes: log.attackTypes,
     categories: log.categories,
-    matchedRules: log.matchedRules,
-    behaviorFindings: log.behaviorFindings,
-    evidence: log.evidence,
-    riskReasons: log.riskReasons,
+    matchedRules: redactMatchedRules(log.matchedRules),
+    behaviorFindings: redactSensitiveValue(log.behaviorFindings || []),
+    evidence: redactEvidence(log.evidence),
+    riskReasons: (log.riskReasons || []).map(redactSensitiveText),
     mlProbability: log.mlProbability,
     mlFeatures: log.mlFeatures,
     recommendation: log.recommendation,
-    notes: log.notes,
+    notes: redactSensitiveText(log.notes || ''),
     timestamp: log.timestamp
   };
 }
@@ -878,7 +882,7 @@ router.get('/signatures', async (req, res) => {
       .sort({ count: -1, lastSeen: -1 })
       .limit(limit);
 
-    res.json(signatures);
+    res.json(signatures.map(signature => redactSensitiveValue(signature)));
   } catch (error) {
     sendError(res, error);
   }
@@ -897,7 +901,7 @@ router.get('/signatures/:hash', async (req, res) => {
       .limit(50);
 
     return res.json({
-      signature,
+      signature: redactSensitiveValue(signature),
       relatedLogs: relatedLogs.map(publicLog)
     });
   } catch (error) {
@@ -913,7 +917,7 @@ router.get('/alerts', async (req, res) => {
       .sort({ timestamp: -1 })
       .limit(limit);
 
-    res.json(alerts);
+    res.json(alerts.map(alert => redactSensitiveValue(alert)));
   } catch (error) {
     sendError(res, error);
   }
@@ -1017,11 +1021,11 @@ router.post('/feedback', async (req, res) => {
     }
 
     log.feedback = feedback;
-    log.feedbackReason = reason || '';
+    log.feedbackReason = redactSensitiveText(String(reason || '').trim()).slice(0, 2000);
     log.feedbackAt = new Date().toISOString();
 
     if (notes !== undefined) {
-      log.notes = notes;
+      log.notes = redactSensitiveText(String(notes || '').trim()).slice(0, 2000);
     }
 
     if (feedback === 'false_positive' && log.signature) {

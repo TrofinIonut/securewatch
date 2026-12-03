@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeJsonAtomically } = require('./atomicJsonFile');
+const { logSafeError } = require('../security/safeError');
 
 const INTEGRATIONS_FILE = path.join(__dirname, '..', 'securewatch-integrations.json');
 
@@ -42,6 +44,20 @@ function hashApiKey(apiKey) {
     .createHash('sha256')
     .update(String(apiKey || ''))
     .digest('hex');
+}
+
+function safeHashEquals(storedHash, candidateHash) {
+  const stored = String(storedHash || '');
+  const candidate = String(candidateHash || '');
+
+  if (!/^[a-f0-9]{64}$/i.test(stored) || !/^[a-f0-9]{64}$/i.test(candidate)) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(
+    Buffer.from(stored, 'hex'),
+    Buffer.from(candidate, 'hex')
+  );
 }
 
 function getKeyPrefix(apiKey) {
@@ -106,11 +122,7 @@ async function saveStore(store) {
     updatedAt: nowIso()
   };
 
-  await fs.promises.writeFile(
-    INTEGRATIONS_FILE,
-    JSON.stringify(nextStore, null, 2),
-    'utf8'
-  );
+  await writeJsonAtomically(INTEGRATIONS_FILE, nextStore);
 
   cachedStore = nextStore;
 
@@ -141,7 +153,7 @@ async function loadStore() {
 
     return cachedStore;
   } catch (error) {
-    console.error('Failed to load integration store:', error.message);
+    logSafeError('Failed to load integration store', error);
     cachedStore = await saveStore(createEmptyStore());
     return cachedStore;
   }
@@ -299,8 +311,12 @@ async function validateApiKey(apiKey) {
   const store = await loadStore();
   const hash = hashApiKey(apiKey);
 
-  const integration = Object.values(store.integrations || {})
-    .find(item => item.apiKeyHash === hash);
+  let integration = null;
+  for (const candidate of Object.values(store.integrations || {})) {
+    if (safeHashEquals(candidate.apiKeyHash, hash)) {
+      integration = candidate;
+    }
+  }
 
   if (!integration) {
     return {
@@ -368,6 +384,8 @@ async function recordIntegrationDecision(id, decision = {}) {
 
 module.exports = {
   VALID_MODES,
+  hashApiKey,
+  safeHashEquals,
   VALID_ENVIRONMENTS,
   listIntegrations,
   getIntegration,

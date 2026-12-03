@@ -1,4 +1,4 @@
-﻿const fs = require('fs');
+const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
@@ -54,16 +54,18 @@ function run(command, args, cwd) {
 }
 
 function runNpmInstall(cwd) {
+  // Use the committed lockfile for deterministic installs. Fall back to
+  // npm install only if a lockfile is genuinely absent.
+  const commandName = fs.existsSync(path.join(cwd, 'package-lock.json'))
+    ? 'npm ci'
+    : 'npm install';
+
   if (isWindows) {
-    run(
-      'cmd.exe',
-      ['/d', '/s', '/c', 'npm install'],
-      cwd
-    );
+    run('cmd.exe', ['/d', '/s', '/c', commandName], cwd);
     return;
   }
 
-  run('npm', ['install'], cwd);
+  run('npm', commandName.split(' '), cwd);
 }
 
 function ensureFolder(folder) {
@@ -111,10 +113,10 @@ function main() {
 
     envFiles.forEach(copyEnvIfMissing);
 
-    printTitle('Installing backend dependencies');
+    printTitle('Installing backend dependencies from the lockfile');
     runNpmInstall(path.join(rootDir, 'backend'));
 
-    printTitle('Installing frontend dependencies');
+    printTitle('Installing frontend dependencies from the lockfile');
     runNpmInstall(path.join(rootDir, 'frontend'));
 
     printTitle('Setup complete');
