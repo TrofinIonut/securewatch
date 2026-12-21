@@ -50,6 +50,125 @@ jobs:
       - name: Build production frontend
         run: npm run build
 
+      - name: Run integration lifecycle test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:NODE_ENV = 'development'
+          $env:PORT = '5000'
+          $env:SECUREWATCH_ADMIN_USERNAME = 'ci-admin-' + [Guid]::NewGuid().ToString('N')
+
+          $passwordBytes = New-Object byte[] 32
+          $randomGenerator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+          try {
+            $randomGenerator.GetBytes($passwordBytes)
+          } finally {
+            $randomGenerator.Dispose()
+          }
+          $env:SECUREWATCH_ADMIN_PASSWORD = [BitConverter]::ToString($passwordBytes).Replace('-', '').ToLowerInvariant()
+
+          $backendStdout = Join-Path $env:RUNNER_TEMP 'securewatch-backend.stdout.log'
+          $backendStderr = Join-Path $env:RUNNER_TEMP 'securewatch-backend.stderr.log'
+          $backendProcess = $null
+
+          function Write-SanitizedBackendLogs {
+            foreach ($logPath in @($backendStdout, $backendStderr)) {
+              if (Test-Path -LiteralPath $logPath) {
+                $logText = [string](Get-Content -LiteralPath $logPath -Raw)
+                if ($env:SECUREWATCH_ADMIN_USERNAME) {
+                  $logText = $logText.Replace($env:SECUREWATCH_ADMIN_USERNAME, '[REDACTED]')
+                }
+                if ($env:SECUREWATCH_ADMIN_PASSWORD) {
+                  $logText = $logText.Replace($env:SECUREWATCH_ADMIN_PASSWORD, '[REDACTED]')
+                }
+                $logText = [Regex]::Replace($logText, '(?i)Bearer\s+[^\s"'',;]+', 'Bearer [REDACTED]')
+                $logText = [Regex]::Replace($logText, '\bsw_live_[A-Za-z0-9_-]+\b', '[REDACTED_API_KEY]')
+                $logText = [Regex]::Replace($logText, '\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b', '[REDACTED_JWT]')
+                Write-Host "--- $logPath ---"
+                Write-Host $logText
+              }
+            }
+          }
+
+          try {
+            $backendProcess = Start-Process `
+              -FilePath 'node' `
+              -ArgumentList @('server.js') `
+              -WorkingDirectory (Join-Path $env:GITHUB_WORKSPACE 'backend') `
+              -RedirectStandardOutput $backendStdout `
+              -RedirectStandardError $backendStderr `
+              -PassThru
+
+            $healthWatch = [System.Diagnostics.Stopwatch]::StartNew()
+            $backendHealthy = $false
+            while ($healthWatch.Elapsed.TotalSeconds -lt 30) {
+              $remainingMilliseconds = 30000 - [int]$healthWatch.ElapsedMilliseconds
+              if ($remainingMilliseconds -le 1250) {
+                if ($remainingMilliseconds -gt 0) {
+                  Start-Sleep -Milliseconds $remainingMilliseconds
+                }
+                break
+              }
+
+              if ($backendProcess.HasExited) {
+                throw 'Backend process exited before health verification.'
+              }
+
+              try {
+                $health = Invoke-RestMethod -Uri 'http://localhost:5000/health' -Method Get -TimeoutSec 1
+                if ($health.status -eq 'OK' -and $health.environment -eq 'development') {
+                  $backendHealthy = $true
+                  break
+                }
+              } catch {
+                # Retry until the bounded health deadline.
+              }
+
+              $remainingMilliseconds = [Math]::Max(0, 30000 - [int]$healthWatch.ElapsedMilliseconds)
+              if ($remainingMilliseconds -gt 0) {
+                Start-Sleep -Milliseconds ([Math]::Min(500, $remainingMilliseconds))
+              }
+            }
+
+            if (-not $backendHealthy) {
+              throw 'Backend health verification did not succeed within 30 seconds.'
+            }
+
+            pwsh -NoProfile -File .\test-securewatch-integration-lifecycle.ps1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Integration lifecycle test exited with code $LASTEXITCODE."
+            }
+
+            pwsh -NoProfile -File .\test-securewatch-incident-workflow-lifecycle.ps1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Incident workflow lifecycle test exited with code $LASTEXITCODE."
+            }
+          } catch {
+            Write-Host 'Backend startup or integration validation failed. Backend logs follow (with secrets redacted).'
+            Write-SanitizedBackendLogs
+            throw 'Backend startup or integration validation failed.'
+          } finally {
+            if ($null -ne $backendProcess) {
+              if (-not $backendProcess.HasExited) {
+                try {
+                  Stop-Process -Id $backendProcess.Id -Force -ErrorAction Stop
+                } catch {
+                  # Check process state below; it may have exited during the stop attempt.
+                }
+
+                try {
+                  $backendProcess.WaitForExit(5000) | Out-Null
+                } catch {
+                  # The explicit state check below determines whether shutdown succeeded.
+                }
+
+                if (-not $backendProcess.HasExited) {
+                  throw 'Backend process could not be stopped within five seconds.'
+                }
+              }
+            }
+          }
+
       - name: Audit backend production dependencies
         run: npm audit --prefix backend --omit=dev
 
